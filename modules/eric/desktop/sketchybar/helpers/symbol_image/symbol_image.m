@@ -42,24 +42,53 @@ static NSSize battery_canvas(CGFloat size, NSString *glyph) {
 }
 
 static void draw_battery(CGFloat size, double level, NSString *glyph, NSSize pt) {
-  // battery.100percent layers are the fill, then the outline
-  // under a glyph they are dimmed to 0.3 and 0.5 like apple's charging symbols
-  NSColor *clear = NSColor.clearColor;
-  NSColor *fill_color = [g_color colorWithAlphaComponent:glyph ? 0.3 : 1];
+  // battery.0percent is the outline, and battery.100percent is the outline with the inside filled
+  // under a glyph the outline and fill are dimmed to 0.5 and 0.3 like apple's charging symbols
+  // the empty part of the inside is 0.48 of the fill, measured from the macos 27 menu bar battery
   NSColor *outline_color = [g_color colorWithAlphaComponent:glyph ? 0.5 : 1];
-  NSImage *outline = load_symbol(@"battery.100percent", size, NAN, @[ clear, outline_color ]);
-  NSImage *fill = load_symbol(@"battery.100percent", size, NAN, @[ fill_color, clear ]);
+  NSColor *fill_color = [g_color colorWithAlphaComponent:glyph ? 0.3 : 1];
+  NSColor *empty_color = [g_color colorWithAlphaComponent:glyph ? 0.15 : 0.48];
+  NSImage *outline = load_symbol(@"battery.0percent", size, NAN, @[ outline_color ]);
+  NSImage *body = load_symbol(@"battery.100percent", size, NAN, @[ NSColor.blackColor ]);
   NSRect rect = NSMakeRect(0, (pt.height - outline.size.height) / 2, outline.size.width, outline.size.height);
-  [outline drawInRect:rect];
 
-  // fill box of battery.100percent, measured by diffing it against battery.0percent
-  CGFloat x0 = rect.size.width * 8 / 52, x1 = rect.size.width * 39 / 52;
-  [NSGraphicsContext saveGraphicsState];
-  NSRectClip(NSMakeRect(0, 0, x0 + (x1 - x0) * level, pt.height));
-  [fill drawInRect:rect];
-  [NSGraphicsContext restoreGraphicsState];
+  // inside of the battery as a mask: the body with the outline cut out
+  NSImage *inside = [NSImage imageWithSize:rect.size
+                                   flipped:NO
+                            drawingHandler:^BOOL(NSRect r) {
+                              [body drawInRect:r];
+                              [outline drawInRect:r
+                                         fromRect:NSZeroRect
+                                        operation:NSCompositingOperationDestinationOut
+                                         fraction:1];
+                              return YES;
+                            }];
+
+  // x range of the inside, measured by diffing battery.100percent against battery.0percent
+  CGFloat x0 = rect.size.width * 0.12, x1 = rect.size.width * 0.785;
+  CGFloat split = x0 + (x1 - x0) * level;
+  NSRect parts[2] = {NSMakeRect(0, 0, split, pt.height), NSMakeRect(split, 0, pt.width - split, pt.height)};
+  NSColor *part_colors[2] = {fill_color, empty_color};
+  for (int i = 0; i < 2; i++) {
+    NSColor *color = part_colors[i];
+    NSImage *part = [NSImage imageWithSize:rect.size
+                                   flipped:NO
+                            drawingHandler:^BOOL(NSRect r) {
+                              [inside drawInRect:r];
+                              [color set];
+                              NSRectFillUsingOperation(r, NSCompositingOperationSourceIn);
+                              return YES;
+                            }];
+    [NSGraphicsContext saveGraphicsState];
+    NSRectClip(parts[i]);
+    [part drawInRect:rect];
+    [NSGraphicsContext restoreGraphicsState];
+  }
+  // the inside and outline split the body's edge pixels, so adding them leaves no seam
+  [outline drawInRect:rect fromRect:NSZeroRect operation:NSCompositingOperationPlusLighter fraction:1];
 
   if (!glyph) return;
+  NSColor *clear = NSColor.clearColor;
   NSImage *top = load_symbol(glyph, size, NAN, @[ g_color, clear, clear ]);
   NSRect g = NSMakeRect(0, (pt.height - top.size.height) / 2, top.size.width, top.size.height);
 

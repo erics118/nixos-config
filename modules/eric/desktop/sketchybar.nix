@@ -30,6 +30,18 @@
       environment.systemPackages = [ pkgs.sketchybar ];
       signedAgents.sketchybar = pkgs.sketchybar;
 
+      # an app, since macos shares the wifi name only with a bundle that has location access
+      # bin runs the signed copy in /Applications, which holds the grant
+      signedApps.SketchybarWifi = pkgs.runCommandCC "sketchybar-wifi" { } ''
+        contents=$out/Applications/SketchybarWifi.app/Contents
+        mkdir -p $contents/MacOS $out/bin
+        cp ${./sketchybar/helpers/wifi/Info.plist} $contents/Info.plist
+        $CC -O3 -fobjc-arc -framework AppKit -framework CoreLocation -framework CoreWLAN \
+          -o $contents/MacOS/sketchybar-wifi ${./sketchybar/helpers/wifi/wifi.m}
+        printf '#!/bin/sh\nexec /Applications/SketchybarWifi.app/Contents/MacOS/sketchybar-wifi "$@"\n' > $out/bin/sketchybar-wifi
+        chmod +x $out/bin/sketchybar-wifi
+      '';
+
       launchd.user.agents.sketchybar = {
         serviceConfig = {
           Label = "com.erics118.sketchybar";

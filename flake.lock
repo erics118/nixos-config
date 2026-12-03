@@ -163,11 +163,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1795716183,
-        "narHash": "sha256-diu8lcmK9T9jr6iND0nyLNEjfgyDuhtc/l/KJHu4M2Q=",
+        "lastModified": 1795923086,
+        "narHash": "sha256-pRH23Sxp+OZodhQl+PlEZtxw/Tii0Ht4O2ElLkvMeMo=",
         "owner": "erics118",
         "repo": "direnv-instant",
-        "rev": "d1f3f9ef20c67fd6e5f0b5b824730b28ce7c523d",
+        "rev": "7b3198a4691e459e3ab68799921b07bbd187ae4f",
         "type": "github"
       },
       "original": {
@@ -741,11 +741,11 @@
     "sketchybar-src": {
       "flake": false,
       "locked": {
-        "lastModified": 1790963120,
-        "narHash": "sha256-ibE0PYyALV/PLJiiiJFHLliGQkBj8HQzVg100L/ogCw=",
+        "lastModified": 1796336801,
+        "narHash": "sha256-DudxhBds/8GNy2EehEVF2RFMCrTKg9buKtg/WTQKFmk=",
         "owner": "erics118",
         "repo": "SketchyBar",
-        "rev": "f5b5051b8316d8cdf89461e22ca6b48a24df7f2c",
+        "rev": "cb4cb3f3ad105c26472a3cc5b6ef9de67fd9ae3a",
         "type": "github"
       },
       "original": {
@@ -903,11 +903,11 @@
     "yabai-src": {
       "flake": false,
       "locked": {
-        "lastModified": 1795318798,
-        "narHash": "sha256-rHFIO5dq/fVkZB/Hxm7Rsn/goU8BtaejL+X6ZtKJ15Q=",
+        "lastModified": 1796180010,
+        "narHash": "sha256-HHKkzfWWNj/yKblFW0yXHz2kNq0/TJ9ciY+BJzLy43M=",
         "owner": "erics118",
         "repo": "yabai",
-        "rev": "993acff9d81a5a6a379c145ebce0afb058f57ca6",
+        "rev": "204df8ac4fcf844549f4478ae960e8613ea542e5",
         "type": "github"
       },
       "original": {
