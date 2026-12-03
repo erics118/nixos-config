@@ -6,8 +6,8 @@ zmodload zsh/datetime
 source ${0:h}/config.zsh
 source ${0:h}/segments.zsh
 
-# counts every change, so a deletion can be told from a modification
-gitstatus_start -s -1 -u -1 -c -1 -d -1 PROMPT
+# waits for the daemon zsh.nix starts early with gitstatus_start -a and these flags
+gitstatus_start $_prompt_gitstatus_args PROMPT
 
 # the last command's start time, exit status and run time, which the segments read.
 # _command_duration_ms is the shell's one measure of a command, which terminal.zsh's hooks read too

@@ -36,7 +36,7 @@
 
       fzfInit = mkInit "fzf" "${pkgs.fzf}/bin/fzf --zsh";
 
-      atuinInit = mkInit "atuin" "${pkgs.atuin}/bin/atuin init zsh --disable-ai --bind-ai-resume";
+      atuinInit = mkInit "atuin" "${pkgs.atuin}/bin/atuin init zsh --disable-ai";
     in
     {
       home.sessionVariables.COLORTERM = "truecolor";
@@ -112,6 +112,14 @@
         history.path = "$HOME/.cache/zsh/history";
 
         initContent = lib.mkMerge [
+          # before compinit (570), so gitstatusd starts while the rest of the file loads.
+          # -a returns at once, and prompt.zsh's gitstatus_start waits for the daemon.
+          # the flags count every change, so a deletion can be told from a modification
+          (lib.mkOrder 550 ''
+            source ${pkgs.gitstatus}/share/gitstatus/gitstatus.plugin.zsh
+            typeset -ga _prompt_gitstatus_args=(-s -1 -u -1 -c -1 -d -1)
+            gitstatus_start -a $_prompt_gitstatus_args PROMPT
+          '')
           ''
             source "$ZDOTDIR/conf/init.zsh"
 
@@ -147,11 +155,22 @@
               [[ -z $__DIRENV_INSTANT_CURRENT_DIR ]] || direnv-instant stop
             }
             # the prompt, with gitstatusd for its git segment. after direnv, whose TRAPUSR1 it wraps
-            source ${pkgs.gitstatus}/share/gitstatus/gitstatus.plugin.zsh
             source "$ZDOTDIR/conf/prompt/prompt.zsh"
             source ${nixYourShellInit}
 
             if [[ $options[zle] = on ]]; then
+              # bind autosuggest's widgets from a zle -F handler instead of the first precmd.
+              # zle runs it at its first wait for input, after the prompt draws and any keys already typed
+              add-zsh-hook -d precmd _zsh_autosuggest_start
+              _autosuggest_deferred() {
+                local fd=$1
+                zle -F $fd
+                exec {fd}<&-
+                _zsh_autosuggest_bind_widgets
+              }
+              exec {_autosuggest_fd}</dev/null
+              zle -F $_autosuggest_fd _autosuggest_deferred
+
               source ${fzfInit}
               # atuin's init runs `atuin uuid` unless this shell level already has a session
               # a UUIDv7 built here in the same 32-hex format skips that process
@@ -176,7 +195,7 @@
 
         localVariables = {
           WORDCHARS = "*?_-.~";
-          # bind autosuggest's widgets once, at the first prompt, instead of at every prompt.
+          # shells without zle still bind autosuggest's widgets from precmd, and this makes that hook bind once.
           # rebinding guards against syntax-highlighting wrapping them, which it doesn't on zsh 5.9
           ZSH_AUTOSUGGEST_MANUAL_REBIND = 1;
         };
