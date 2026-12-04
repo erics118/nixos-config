@@ -2,13 +2,13 @@ package main
 
 import (
 	"cmp"
-	"context"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
-	"time"
+
+	"agent-guard/internal/shell"
+	"agent-guard/internal/workspace"
 )
 
 var nixWord = regexp.MustCompile(`(^|\W)(nix|nh|darwin-rebuild|nixos-rebuild|home-manager)(\W|$)`)
@@ -21,7 +21,7 @@ func gitAddBeforeNix(h *hook) decision {
 	note, asking := "", false
 	for _, c := range h.calls {
 		// a cd the guard cannot follow leaves no repo to check. the check only warns, so it lets the call run
-		if c.moved && len(c.dirs()) == 0 {
+		if c.Moved && len(c.Dirs()) == 0 {
 			continue
 		}
 		for _, dir := range h.paths(c, ".") {
@@ -30,29 +30,23 @@ func gitAddBeforeNix(h *hook) decision {
 			}
 			for _, f := range flakePaths(c) {
 				// a path that is no folder, such as a misread option value, is checked as the call's own directory
-				flake := resolveIn(dir, f)
-				if !isDir(flake) {
+				flake := shell.ResolveIn(dir, f)
+				if !workspace.IsDir(flake) {
 					flake = dir
 				}
 				if checked[flake] {
 					continue
 				}
 				checked[flake] = true
-				root := gitOut(flake, "rev-parse", "--show-toplevel")
-				if root == "" || !isFile(filepath.Join(root, "flake.nix")) {
-					continue
-				}
-				if untracked := gitOut(root, "ls-files", "--others", "--exclude-standard"); untracked != "" {
-					note = "Untracked files are invisible to flake eval; if your change should take effect, stage only the files you created, not their content, with git add -N: " + strings.ReplaceAll(untracked, "\n", " ") + ". Stage nothing unrelated. Staging is not permission to commit."
-					if isSwitch(h, c, dir) {
-						asking = true
-					}
+				if untracked := untrackedInFlake(flake); untracked != "" {
+					note = "Untracked files are invisible to flake eval. If your change should take effect, stage only the files you created, not their content, with git add -N: " + untracked + ". Stage nothing unrelated. Staging is not permission to commit."
+					asking = asking || isSwitch(h, c, dir)
 				}
 			}
 		}
 	}
-	// a wasted build is recoverable, so warn; a system activation that silently drops the change is not
-	// caught in time by a post-exec warning, so ask before it runs
+	// a wasted build is recoverable, so it warns. a system activation that silently drops the change is not
+	// caught in time by a warning after it runs, so it asks first
 	if asking {
 		return ask(note + " This activates the system, so approve it (the warning would otherwise land only after the change).")
 	}
@@ -62,55 +56,20 @@ func gitAddBeforeNix(h *hook) decision {
 	return decision{}
 }
 
-// a command that activates the system (a rebuild or nh switch), as seen in a just recipe's dry run
-var activates = regexp.MustCompile(`\b(darwin-rebuild|nixos-rebuild)\b[^\n]*\bswitch\b|\bnh\b[^\n]*\bswitch\b`)
-
-// isSwitch reports a command that activates the system, where a missed untracked file is worse than a
-// wasted build: a rebuild or nh switch directly, or a just recipe whose dry run runs one
-func isSwitch(h *hook, c call, dir string) bool {
-	switch c.tool() {
-	case "darwin-rebuild", "nixos-rebuild", "nh":
-		return slices.Contains(c.args(), "switch")
-	case "just":
-		if args, ok := justDryRunArgs(c.args()); ok {
-			if out, ok := h.justDryRun(dir, args); ok {
-				return lineMatch(activates, out)
-			}
-		}
-		return slices.Contains(c.args(), "switch")
+// untrackedInFlake is the untracked files of the repo that holds flake, space-separated, or "" when there are
+// none or the repo has no flake.nix at its top
+func untrackedInFlake(flake string) string {
+	root := workspace.GitOut(flake, "rev-parse", "--show-toplevel")
+	if root == "" || !workspace.IsFile(filepath.Join(root, "flake.nix")) {
+		return ""
 	}
-	return false
-}
-
-type dryRun struct {
-	out string
-	ok  bool
-}
-
-// justDryRun is just's dry run of a recipe in dir. it runs once per call, since several checks read it,
-// and has a deadline, since a just that stalls would stall the guard. ok is false when it failed or timed out
-func (h *hook) justDryRun(dir string, args []string) (string, bool) {
-	key := dir + "\x00" + strings.Join(args, "\x00")
-	if r, seen := h.dryRuns[key]; seen {
-		return r.out, r.ok
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "just", append([]string{"--dry-run"}, args...)...)
-	cmd.Dir = dir
-	cmd.WaitDelay = time.Second
-	out, err := cmd.CombinedOutput()
-	if h.dryRuns == nil {
-		h.dryRuns = map[string]dryRun{}
-	}
-	h.dryRuns[key] = dryRun{string(out), err == nil}
-	return string(out), err == nil
+	return strings.ReplaceAll(workspace.GitOut(root, "ls-files", "--others", "--exclude-standard"), "\n", " ")
 }
 
 // flakePaths is where the local flakes a call evaluates live: each installable's or --flake's path, before any #,
 // or . when it names none. a remote flake such as nixpkgs#jq has no local files. options that read local files,
 // such as --inputs-from or --file, count too, and any other option's value counts as local, so a misread still warns
-func flakePaths(c call) []string {
+func flakePaths(c shell.Call) []string {
 	var out []string
 	named := false
 	add := func(w string) {
@@ -121,11 +80,11 @@ func flakePaths(c call) []string {
 		p, _, _ := strings.Cut(w, "#")
 		out = append(out, cmp.Or(strings.TrimPrefix(strings.TrimPrefix(p, "path:"), "git+file://"), "."))
 	}
-	switch c.tool() {
+	switch c.Program() {
 	case "nix":
-		sub := nixCommand(c.argv)
+		sub := shell.NixCommand(c.Argv)
 		start := 1
-		if at(sub, 0) == "flake" {
+		if shell.At(sub, 0) == "flake" {
 			start = 2
 		}
 		// the program and its arguments after --command, -c, or -- are not installables
@@ -133,20 +92,20 @@ func flakePaths(c call) []string {
 		if i := slices.IndexFunc(words, func(w string) bool { return w == "--command" || w == "-c" || w == "--" }); i >= 0 {
 			words = words[:i]
 		}
-		p := parseArgs("nix", words)
-		for _, w := range p.operands {
+		p := shell.ParseArgs("nix", words)
+		for _, w := range p.Operands {
 			add(w)
 		}
-		for _, o := range p.opts {
+		for _, o := range p.Opts {
 			switch {
-			case (o.name == "--inputs-from" || o.name == "--override-input") && len(o.values) > 0:
-				add(o.values[len(o.values)-1])
-			case slices.Contains([]string{"--expr", "--file", "-f", "--reference-lock-file"}, o.name):
+			case (o.Name == "--inputs-from" || o.Name == "--override-input") && len(o.Values) > 0:
+				add(o.Values[len(o.Values)-1])
+			case slices.Contains([]string{"--expr", "--file", "-f", "--reference-lock-file"}, o.Name):
 				add(".")
 			}
 		}
 	case "darwin-rebuild", "nixos-rebuild", "home-manager":
-		if f, ok := c.parsed().value("--flake"); ok {
+		if f, ok := c.Parsed().Value("--flake"); ok {
 			add(f)
 		}
 	}
@@ -161,42 +120,20 @@ var remoteFlake = regexp.MustCompile(`^(nixpkgs([/#]|$)|(github|gitlab|sourcehut
 // evaluatesFlake reports a call that evaluates the flake in dir.
 // a just recipe counts only when its dry run calls nix, since many repos with a flake use just for other builds.
 // a dry run that fails or times out falls back to the recipe name, so an unreadable justfile still warns
-func evaluatesFlake(h *hook, c call, dir string) bool {
-	a, t := c.argv, c.tool()
+func evaluatesFlake(h *hook, c shell.Call, dir string) bool {
+	a, t := c.Argv, c.Program()
 	switch {
 	case t == "nix":
-		sub := nixCommand(a)
-		return slices.Contains([]string{"build", "eval", "run", "shell", "bundle", "copy", "develop", "fmt", "repl"}, at(sub, 0)) ||
-			(at(sub, 0) == "flake" && slices.Contains([]string{"check", "show", "metadata"}, at(sub, 1)))
+		sub := shell.NixCommand(a)
+		return slices.Contains([]string{"build", "eval", "run", "shell", "bundle", "copy", "develop", "fmt", "repl"}, shell.At(sub, 0)) ||
+			(shell.At(sub, 0) == "flake" && slices.Contains([]string{"check", "show", "metadata"}, shell.At(sub, 1)))
 	case t == "nh":
-		return (at(a, 1) == "darwin" || at(a, 1) == "os" || at(a, 1) == "home") && (at(a, 2) == "build" || at(a, 2) == "switch")
+		return (shell.At(a, 1) == "darwin" || shell.At(a, 1) == "os" || shell.At(a, 1) == "home") && (shell.At(a, 2) == "build" || shell.At(a, 2) == "switch")
 	case t == "just":
-		if args, ok := justDryRunArgs(c.args()); ok {
-			if out, ok := h.justDryRun(dir, args); ok {
-				return lineMatch(nixWord, out)
-			}
+		if runs, ok := h.recipeRuns(c, dir, nixWord); ok {
+			return runs
 		}
-		return slices.ContainsFunc(c.args(), func(w string) bool { return slices.Contains([]string{"build", "switch", "check", "dev"}, w) })
+		return slices.ContainsFunc(c.Args(), func(w string) bool { return slices.Contains([]string{"build", "switch", "check", "dev"}, w) })
 	}
 	return slices.Contains([]string{"darwin-rebuild", "nixos-rebuild", "home-manager"}, t)
-}
-
-// justDryRunArgs is what the dry run may pass on: -f and -d with their values, and the recipes.
-// any other option, such as --command, --init, or --edit, would run or change something, so it gets no dry run
-func justDryRunArgs(a []string) ([]string, bool) {
-	var out []string
-	for i := 0; i < len(a); i++ {
-		switch w := a[i]; {
-		case w == "-f" || w == "--justfile" || w == "-d" || w == "--working-directory":
-			out = append(out, w, at(a, i+1))
-			i++
-		case strings.HasPrefix(w, "--justfile=") || strings.HasPrefix(w, "--working-directory="):
-			out = append(out, w)
-		case strings.HasPrefix(w, "-"):
-			return nil, false
-		default:
-			out = append(out, w)
-		}
-	}
-	return out, true
 }

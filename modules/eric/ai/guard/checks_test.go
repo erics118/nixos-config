@@ -4,15 +4,19 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"agent-guard/internal/shell"
+	"agent-guard/internal/workspace"
 )
 
 // fixture is a repo laid out the way the checks' cases expect
@@ -151,8 +155,26 @@ type group struct {
 	inputs []map[string]any
 }
 
-// groups run one at a time, since the walk's parser is shared
+// name is the group's subtest name: its index, its want, and its first input, so a failure names its group.
+// t.TempDir puts the name in the fixture's path, so it keeps only letters, digits, and dashes
+func (g group) name(i int) string {
+	first := cmp.Or(append(append(slices.Clone(g.cmds), g.files...), g.tool)...)
+	first = strings.Trim(nameUnsafe.ReplaceAllString(first, "-"), "-")
+	if len(first) > 40 {
+		first = first[:40]
+	}
+	return fmt.Sprintf("%d-%s-%s", i, g.want, first)
+}
+
+var nameUnsafe = regexp.MustCompile(`[^A-Za-z0-9]+`)
+
+// groups run one at a time, since a group may set environment variables
 func (g group) run(t *testing.T, check string, post bool) {
+	// a group sends one kind of input: commands, files with content or edits, or tool inputs under a tool
+	if modes := min(len(g.cmds), 1) + min(len(g.files), 1) + min(len(g.inputs), 1); modes != 1 ||
+		(len(g.files) > 0 && g.edits != "" && g.content != "") || (len(g.inputs) > 0) != (g.tool != "") {
+		t.Fatalf("a group needs exactly one of cmds, files, or inputs with tool, and files take content or edits: %+v", g)
+	}
 	f := newFixture(t)
 	for k, v := range g.env {
 		t.Setenv(k, f.expand(v))
@@ -284,7 +306,7 @@ func TestSmartPunctNormalizes(t *testing.T) {
 		t.Errorf("want an additionalContext warning, got none")
 	}
 	for _, harness := range []string{"pi", "codex"} {
-		if p := runPreHook(t, harness, in, "block-smart-punct"); p.kind != "deny" || !strings.Contains(p.reason, "smart punctuation") {
+		if p := runPreHook(t, harness, in, "block-smart-punct"); p.kind != "deny" || p.reason != smartPunctMsg {
 			t.Errorf("%s: got %q (%s), want deny with the smart punctuation message", harness, p.kind, p.reason)
 		}
 	}
@@ -294,7 +316,7 @@ func TestSmartPunctNormalizes(t *testing.T) {
 func nestedRm() string {
 	s := "rm f"
 	for range 5 {
-		s = "bash -c " + shellQuote(s)
+		s = "bash -c " + shell.ShellQuote(s)
 	}
 	return s
 }
@@ -341,14 +363,34 @@ var cases = map[string][]group{
 		{want: "allow", cmds: []string{"cat .git/config", "sudo cat .git/config", "cat ~/.gitconfig", "rg -n python ~/.gitconfig", "jq . ~/.gitconfig"}},
 		// only the user sets eric-agent keys, git aliases, and includes, which git config is the one way to change
 		{want: "deny", cmds: []string{"git config eric-agent.commit on", "git config alias.c commit", "git config include.path /tmp/x",
-			"git config --edit", "git config set eric-agent.commit list", "git config include.path get"}},
+			"git config --edit", "git config set eric-agent.commit list", "git config include.path get",
+			// --comment takes a value, so it swallows a read flag after it, and an unknown option is not a known read
+			"git config --comment --list eric-agent.commit on", "git config set --comment --get eric-agent.commit on",
+			"git config --comm --list eric-agent.commit on"}},
+		// safe.directory turns off git's check on repos another user owns
+		{want: "deny", reason: "safe.directory", cmds: []string{`git config --global --add safe.directory "*"`,
+			"git config --global --add safe.directory /srv/repo", "git config set --global safe.directory /srv/repo",
+			// a -c or --config-env setting counts as protected config, so git honors it there too
+			"git -c safe.directory='*' status", "git --config-env=safe.directory=X status", "git -c SAFE.Directory=/srv/repo log"}},
+		// the same keys set for one command: an inline alias or include can wrap push or commit
+		{want: "deny", reason: "Only the user sets", cmds: []string{"git -c alias.st=status st", "git -c include.path=/tmp/x status",
+			"git --config-env=alias.x=Y x", "git -c eric-agent.commit=on status"}},
+		{want: "allow", cmds: []string{"git -c core.pager=cat log", "git -c user.name=x commit --dry-run",
+			// a key or value that only contains a user-only name is not that key
+			"git -c branch.eric-agent-scratch-x.merge=refs/heads/x status", "git config set user.name alias"}},
+		{want: "deny", cmds: []string{"git config --remove-section eric-agent", "git config --rename-section eric-agent x",
+			// renaming a section onto alias, include, or safe makes its keys aliases, includes, or safe.directory
+			"git config --rename-section foo alias", "git config rename-section foo include", "git config --rename-section foo safe",
+			"git config --remove-section alias", "git config remove-section include", "git config --rename-section alias foo",
+			"git config --rename-section foo includeIf.gitdir:/x"}},
+		{want: "allow", cmds: []string{"git config --rename-section foo bar", "git config remove-section foo"}},
 		{want: "allow", cmds: []string{"git config --get eric-agent.commit", "git config -l", "git config get --all eric-agent.commit",
-			"git config user.name x"}},
+			"git config user.name x", "git config --get-all safe.directory"}},
 	},
 	"block-hook-bypass": {
 		// setting core.hooksPath repoints git's hooks; a read is fine
 		{want: "deny", cmds: []string{"git config core.hooksPath /tmp/x", "git config --add core.hooksPath /tmp/x",
-			"git config set core.hooksPath /tmp/x", "git -C . config core.hooksPath .husky"}},
+			"git config set core.hooksPath /tmp/x", "git -C . config core.hooksPath .husky", "git config --comment -l core.hooksPath /x"}},
 		{want: "allow", cmds: []string{"git config --get core.hooksPath", "git config get core.hooksPath", "git config -l",
 			"git config core.editor vim"}},
 		// a write onto a file under .git/hooks is a new or changed hook
@@ -362,15 +404,18 @@ var cases = map[string][]group{
 			`python3 -c "open('.git/hooks/pre-commit', 'w')"`}},
 		// --no-verify and commit -n skip the hooks git runs; -n elsewhere is harmless
 		{want: "deny", cmds: []string{"git commit --no-verify -m x", "git commit -n -m x", "git commit -nm x",
-			"git merge --no-verify topic", "git push --no-verify", "bash -c 'git commit --no-verify -m x'"}},
+			"git merge --no-verify topic", "git push --no-verify", "bash -c 'git commit --no-verify -m x'",
+			// git reads a unique prefix of a long option as the option
+			"git commit --no-verif -m x", "git push --no-veri", "git -C . commit --no-verify -m x"}},
 		{want: "allow", cmds: []string{"git commit -m x", "git push -n", "git merge -n topic", "git push --dry-run"}},
 		// a hooks dir not under .git, a .github near-miss, and reads of a real hook are fine
 		{want: "allow", cmds: []string{"echo x > src/hooks/use.ts", "echo x > .github/hooks/run", "cat .git/hooks/pre-commit",
 			"rg -n foo .git/hooks"}},
 	},
 	"block-eric-top": {
-		{want: "deny", files: []string{".eric/x.txt", ".eric/tmp/x.txt"}},
-		{want: "allow", files: []string{".eric/scratch/2026-01-01-x/x.txt", ".eric/notes/2026-01-01-x.md", ".eric/reminders.md", "x/.eric.txt"}},
+		{want: "deny", files: []string{".eric/x.txt", ".eric/tmp/x.txt", ".Eric/x.txt", ".ERIC/tmp/x"}},
+		{want: "allow", files: []string{".eric/scratch/2026-01-01-x/x.txt", ".eric/notes/2026-01-01-x.md", ".eric/reminders.md", "x/.eric.txt",
+			".Eric/Scratch/2026-01-01-x/x.txt"}},
 		{env: map[string]string{"HOME": "{home}"}, want: "deny", cmds: []string{"echo x > .eric/x.txt", `zsh -c 'log foo' 2>"$HOME/.eric/err.txt"`,
 			"touch ~/.eric/x", "mkdir -p .eric/tmp", "cp /tmp/x .eric/", "mv /tmp/x ~/.eric/y", "echo x | tee .eric/x", "cd .eric && echo x > y",
 			"cp -t .eric/ /tmp/x", "ln -s /tmp/x .eric/foo", "install -d .eric/foo", "git worktree add .eric/wt", "rsync -a /tmp/x .eric/",
@@ -467,12 +512,15 @@ var cases = map[string][]group{
 			"git switch -C main", "git checkout -B main", "git rebase main", "git reflog expire --all", "git filter-branch",
 			"git branch -D x", "git branch -d -f x", "git rebase --skip", "git reset HEAD~1", "git reset --soft HEAD~1",
 			"git reset --keep HEAD~1", "git reset --merge", "gh pr checkout -f 1", "gh pr checkout 1 --force",
+			"gh -R o/r pr checkout --force 1", "gh --repo=o/r pr checkout -f 1",
+			// git reads a unique prefix of a long option as the option
+			"git reset --har", "git checkout --forc main", "git branch --delet --forc x", "git clean --forc",
 			// checkout of an existing path discards its changes, with or without --
 			"git checkout tracked.txt", "git checkout HEAD tracked.txt", "git replace HEAD main",
 			"git checkout -qf main", "git branch -qD foo", "git switch -qC main",
 			// clean deletes without -f when clean.requireForce is off, or in its interactive mode
 			"git -c clean.requireForce=false clean -d", "git clean -i"}},
-		{want: "allow", cmds: []string{"git checkout -b sub", "git reset tracked.txt", "git switch -c sub"}},
+		{want: "allow", cmds: []string{"git checkout -b sub", "git reset tracked.txt", "git switch -c sub", "git -C sub switch main"}},
 		{want: "allow", cmds: []string{"git stash list", "git clean -n", "git checkout main", "git switch -c feat", "git worktree remove x",
 			"git restore --staged f", "git restore -S f", "git branch -d x", "git rebase --continue", "git rebase --abort",
 			"git rebase --quit", "git reset", "git reset -q", "git reset -- f", "git reset HEAD -- f", "gh pr checkout 1"}},
@@ -500,7 +548,9 @@ var cases = map[string][]group{
 			// these move a branch too
 			"git branch -f main feat", "git branch -M x", "git fetch . feat:main", "git fetch origin +main:refs/heads/main", "git fast-import"}},
 		{want: "allow", cmds: []string{"git branch x", "git branch -d x", "git fetch origin", "git fetch origin main",
-			"git fetch origin +refs/heads/*:refs/remotes/origin/*", `echo "docs mention GIT_DIR=x"`}},
+			"git fetch origin +refs/heads/*:refs/remotes/origin/*", `echo "docs mention GIT_DIR=x"`,
+			// git's global -C names the repo, not branch -C, which copies a branch
+			"git -C sub branch -a", "git -C sub branch --show-current"}},
 		// a setting git reads from the environment moves the repo or config the gate reads, wherever it is set
 		{setup: config(".", "eric-agent.commit", "on"), want: "deny", reason: "Agents never set",
 			cmds: []string{"GIT_COMMON_DIR=x git commit -m x", "GIT_INDEX_FILE=x git commit -m x", "export GIT_DIR=x"}},
@@ -516,7 +566,9 @@ var cases = map[string][]group{
 			"bash <<<'git commit -m x'", "bash <<'EOF'\ngit commit -m x\nEOF", "nix run nixpkgs#git -- commit -m x",
 			"nix-shell -p git --run 'git commit -m x'", "git update-ref refs/heads/main HEAD",
 			// an option value is not -n, and --continue commits
-			"git cherry-pick -X n abc", "git cherry-pick --strategy-option n abc", "git cherry-pick --continue"}},
+			"git cherry-pick -X n abc", "git cherry-pick --strategy-option n abc", "git cherry-pick --continue",
+			// -m's value is not --abort, and a back-out flag beside other words is not a plain back-out
+			"git merge -m --abort feature", "git merge --into-nam --abort", "git merge --abort feature"}},
 		// a shell reading its script from a pipe hides it from every guard
 		{want: "deny", reason: "standard input", cmds: []string{"echo 'git status' | bash"}},
 		// a nested parse error names the script
@@ -533,7 +585,9 @@ var cases = map[string][]group{
 			// commit-tree only writes an object, so a trial merge needs no setting
 			"git commit-tree HEAD^{tree} -m x", "git merge-tree --write-tree main feat",
 			"git config --get eric-agent.commit", "git -C . config --show-origin --get-all eric-agent.commit",
-			"git config --show-scope --list", "git config -l", "git config get --all eric-agent.commit", "git config list --show-origin"}},
+			"git config --show-scope --list", "git config -l", "git config get --all eric-agent.commit", "git config list --show-origin",
+			// -h and the completion helper print and exit
+			"git commit -h", "git merge --git-completion-helper-all", "git commit --help", "git -C . push -h"}},
 		{setup: config(".", "eric-agent.commit", "on"), want: "allow", cmds: []string{"git commit -m x", "git pull",
 			"git commit-tree HEAD^{tree} -m x", "git subtree add --prefix=x r main", "git commit -C HEAD", "direnv exec . git commit -C HEAD",
 			"env FOO=1 git commit -m x", "git -C {repo} commit -m x; cd sub", "T={repo}; git -C $T commit -m x"}},
@@ -640,22 +694,42 @@ var cases = map[string][]group{
 			`gh api graphql -f query="{ $(cat q) }"`, "gh api graphql -f query='query($o: String!) { a(o: $o) }' -f o=x",
 			"gh api graphql -f query='{ a }' -f query='mutation { x }'", "gh api repos/o/r/issues -f query='{ a }' -f title=x",
 			"gh api -X POST graphql -f query='{ a }'", "gh pr comment 1 --body --help --edit-last", "gh repo deploy-key add k",
-			"gh repo autolink create x y", "gh variable set X", "gh project item-add 1", "gh auth token", "gh browse"}},
+			"gh repo autolink create x y", "gh variable set X", "gh project item-add 1", "gh auth token",
+			"gh auth status -t", "gh auth status -at", "gh -R o/r auth status --show-token=false"}},
 		// leading global flags (-R/--repo, --hostname) before the subcommand must not shift where it is read
 		{want: "allow", cmds: []string{"gh -R owner/repo run list", "gh --repo owner/repo pr view 5", "gh -R o/r run watch 123",
 			"gh --hostname github.com run list", `gh -R "$(git remote get-url origin)" run list -L1`, "gh -R o/r --version"}},
 		// a write still denies behind a leading flag
 		{want: "deny", cmds: []string{"gh -R o/r pr create", "gh --repo o/r pr merge 5", "gh -R o/r api -X POST repos/o/r/issues",
-			"gh -R o/r api repos/o/r/issues -f title=x"}},
+			"gh -R o/r api repos/o/r/issues -f title=x",
+			// gh reads an unknown flag before the subcommand as taking the next word, so api is --body's value here
+			"gh --body api pr merge 5", "gh --x api repos/o/r"}},
+		// every read internal/ghpolicy/gh.go lists runs, aliases and conditional reads too
+		{want: "allow", cmds: []string{"gh pr ls", "gh cs ls", "gh rs ls", "gh ext ls", "gh browse", "gh browse 12", "gh browse -n",
+			"gh completion -s zsh", "gh codespace logs", "gh issue artifact list 1", "gh event subscription view 1",
+			"gh repo set-default --view", "gh issue develop 1 --list", "gh event listen --subscription abc", "gh notify -s",
+			"gh actions-lock --no-fix", "gh skyline --art-only", "gh markdown-preview", "gh skills show o/r",
+			"gh pr view 1 --comments", "gh run view 1 --log-failed", "gh pr checks 1 --watch"}},
+		// help counts only as a parsed help option, so a --help that is a flag's value does not pass a write
+		{want: "deny", cmds: []string{"gh pr comment 1 --body --help", "gh event listen --resource https://github.com/o/r/pull/1",
+			"gh issue develop 1", "gh repo set-default o/r", "gh notify", "gh notify -s -r", "gh actions-lock",
+			"gh codespace ports forward 80:80", "gh dash", "gh co 1", "gh pr --repo o/r merge 5", "gh pr frob"}},
 	},
 	"block-shell-edit": {
 		// a shell alias runs at the top of the repo, wherever git starts
 		{setup: config(".", "alias.w", "!echo x > tracked.txt"), dir: "bin", want: "deny", cmds: []string{"git w"}},
+		// git ignores an alias that shadows one of its commands, so git status runs status
+		{setup: config(".", "alias.status", "!echo x > tracked.txt"), want: "allow", cmds: []string{"git status"}},
 		{want: "deny", cmds: []string{"sed -i s/tracked/changed/ tracked.txt", "echo x > tracked.txt", "printf x | tee -a tracked.txt",
 			`python3 -c "open('tracked.txt', 'w').write('x')"`, "perl -pi -e s/a/b/ tracked.txt", "printf x | tee new.txt tracked.txt",
 			"cd sub && sed -i s/a/b/ flake.nix", `echo x > "$PWD/tracked.txt"`, "echo x > ${PWD}/tracked.txt", "cp /tmp/x tracked.txt",
 			"mv /tmp/x tracked.txt", "cp -f /tmp/x /tmp/y tracked.txt", "git status && cd sub && echo x > flake.nix",
 			"(cd sub) && echo x > tracked.txt", "F=tracked.txt; echo x > $F",
+			// a cd that find, env, or sudo runs is a child process, so the shell stays where it was
+			`find . -maxdepth 0 -exec cd sub \; ; echo x > tracked.txt`, "env cd sub; echo x > tracked.txt",
+			"sudo cd sub; echo x > tracked.txt", "nohup cd sub; echo x > tracked.txt",
+			// builtin and command run cd in the shell itself
+			"builtin cd sub && echo x > flake.nix", "command cd sub && echo x > flake.nix",
 			// a runner that starts the interpreter still counts as a script
 			`uv run python -c "open('tracked.txt', 'w').write('x')"`,
 			"{ echo x; } > tracked.txt", `perl -e 'open(F, ">tracked.txt")'`, `ruby -e "File.write('tracked.txt', 'x')"`,
@@ -714,7 +788,7 @@ var cases = map[string][]group{
 			"sudo rm f", "doas rm f", "doas -u root rm f", "ionice -c 3 rm f", "chronic rm f", "unbuffer rm f", "watch rm f",
 			"watch -n 1 'rm f'", "script -qc 'rm f' /dev/null", "coproc rm f", nestedRm(),
 			// commands only the walk's control flow, wrapper options, or command-name rules reveal
-			`builtin eval "rm f"`, `command eval "rm f"`, "c=" + shellQuote("rm -f nothing-here;") + "; eval $c$c$c$c$c$c",
+			`builtin eval "rm f"`, `command eval "rm f"`, "c=" + shell.ShellQuote("rm -f nothing-here;") + "; eval $c$c$c$c$c$c",
 			"sudo --user root rm f", "timeout --signal KILL 5 rm f", "nice --adjustment 5 rm f", "xargs --max-args 1 rm",
 			"env -vC . rm f", `env -iS "rm f"`, "exec -a x rm f", `$'\x72m' f`, "/bin/r[m] f", "$(printf rm) f", "R=rm; $R f",
 			"f() { rm x; }; f", "cd sub & rm f"}},
@@ -727,7 +801,7 @@ var cases = map[string][]group{
 			`git -c core.fsmonitor="rm f" status`, `git -c diff.external="rm f" diff`, `GIT_PAGER="rm f" git log`,
 			`env GIT_PAGER="rm f" git log`, `export GIT_PAGER="rm f"`, "git submodule foreach 'rm f'", "git bisect run rm f",
 			`tmux -L x new-session -d "rm f"`, "tmux -L x split-window -t a 'rm f'", `tmux -L x if-shell true 'run-shell "rm f"'`,
-			`trap "rm f" EXIT`,
+			`trap "rm f" EXIT`, `bash -c 'x=1; rm f'`, `sh -c "d=x rm f"`,
 			`BASH_ENV=/dev/stdin bash -c true <<<"rm f"`, "echo *(e:'rm f':)", "x='$(rm f)'; echo ${(e)x}",
 			"x=; : ${x:=rm}; $x f", "x=ls; print -v x rm; $x f", "export x=ls; env x=rm sh -c '$x f'", `x="rm f"; $x`,
 			"/usr/bin/env -P /bin rm f", "arch -arm64 rm f", `sandbox-exec -p "(version 1)" rm f`, "script -q /dev/null rm f",
@@ -738,16 +812,41 @@ var cases = map[string][]group{
 			`printf "rm f" | xargs -0I{} sh -c "{}"`, "env -a harmless rm f", `tcsh -V -c "rm f"`,
 			// runners, a git command option, and awk or sed code that runs a command
 			"uv run rm f", "npx rm f", "pnpm exec rm f", "poetry run rm f", "uvx rm f", `git difftool -y -x "rm f" HEAD`,
-			`awk 'BEGIN { system("rm f") }'`, `awk '{ print | "sh" }' f`, "sed 'e rm f' x"}},
+			`awk 'BEGIN { system("rm f") }'`, `awk '{ print | "sh" }' f`, "sed 'e rm f' x",
+			// a runner's global options come before its subcommand
+			"uv -q run rm f", "uv --offline run rm f", "uv --directory x run rm f", "pnpm --silent exec rm f", "poetry -q run rm f",
+			// -- ends a runner's options, and the command after it still runs
+			"uv run -- rm f", "pnpm exec -- rm f", "poetry run -- rm f", "yarn dlx -- rm f", "uv run --with x -- rm f",
+			// every find action runs, not only the first
+			`find . -exec true \; -exec rm f \;`, `find . -name x -ok true \; -execdir rm f +`,
+			// help counts only among a shell's own leading options, so a script's --help argument still runs it
+			`echo "rm f" | bash -s -- --help`, `echo "rm f" | bash -s x --version`,
+			// --help as an option's value is not help: nix develop still reads the shell from the pipe
+			`echo "rm f" | nix develop --arg x --help`, `echo "rm f" | nix develop --argstr x --version`,
+			`echo "rm f" | nix develop --set-env-var X --help`, `echo "rm f" | nix develop --redirect a --help`,
+			`echo "rm f" | nix develop -k --help`, `echo "rm f" | nix shell nixpkgs#bash --set-env-var X --help`,
+			`echo "rm f" | nix shell nixpkgs#bash -k --help`,
+			// source passes its words after the file to the script, so --help is the script's
+			`echo "rm f" | source /dev/stdin --help`, `echo "rm f" | . /dev/stdin --version`,
+			// text typed into a pane runs when the line ends, so it is checked as a script
+			"tmux -L x send-keys -t s 'rm f' Enter", "tmux -L x send -t s rm Space f Enter", "rex send 'rm f'",
+			"rex send -b x 'echo hi; rm f'"}},
 		{want: "allow", cmds: []string{"script -q out.log", "trap - EXIT", "trap '' INT", "GIT_EDITOR=true git rebase --continue",
 			"GIT_PAGER=cat git log", "tmux -L x new-session -d nvim", "xargs -I@ echo @", "bash -c 'echo hi' arg0", "command -v rm",
-			`x="a b"; echo $x`, "git -c user.name=x status", "ksh --version", "nix develop -c true", "echo x | sudo tee f",
+			`x="a b"; echo $x`, "bash -c 'x=1; echo $x'", `nix develop --command bash -c 'x=$(echo a); echo "$x"'`,
+			"git -c user.name=x status", "ksh --version", "nix develop -c true", "echo x | sudo tee f",
 			"python3 <<'EOF'\nprint(1)\nEOF", "python3 script.py", "python3 -c 'print(1)'", "node --version", "perl -ne 'print' f",
 			"python3 -m json.tool f", "awk '{print $1}' f", "sed -n p f", "env -i git status", "uv run pytest",
+			"uv -q run pytest", "uv sync", "pnpm install", "find . -name x -exec echo {} \\;", "bash --help", "python3 --version",
+			"nix develop --help", "nix shell --version", `echo x | nix --help develop`, `echo x | nix --version shell`,
+			"tmux -L x send-keys -t s 'echo hi' Enter", "rex send 'echo hi'", "rg -n 'rm f' .",
 			// a > or | inside an awk string literal is text, not a redirect or a pipe
 			`awk '{printf "lines>300=%d\n", x}' f`, `awk '{print length($0) "\t" NR}' f | sort -rn`,
 			`awk '{n=length($0); if(n>300)l++} END{printf "nonblank=%d lines>300=%d\n", c, l}' f`,
-			`awk 'BEGIN{printf "a|b system(x)\n"}'`}},
+			`awk 'BEGIN{printf "a|b system(x)\n"}'`,
+			// nor inside an awk regex literal
+			`awk -F'\t' '{print NF, ($0 ~ /\|/)}' f`, `awk '/a|b/ {print}' f`, `awk '$2 !~ /x>y/' f`}},
+		{want: "deny", cmds: []string{`awk '/x/ { print | "sh" }' f`, `awk '{ n = a / b; print | "sh" }' f`}},
 		// an interpreter reading its program from a pipe or a terminal hides it, as Codex can type into one later
 		{want: "deny", cmds: []string{"echo 'import os' | python3", "node", "cat x.js | node -"}},
 		// zsh -n parses but runs nothing, and a quoted "(...)" is text, not a glob qualifier that runs code
@@ -843,7 +942,12 @@ var cases = map[string][]group{
 		// a .eric/scratch directory is untracked, so a dynamic file name under one is safe, even after an unknown cd
 		{env: map[string]string{"HOME": "{repo}"}, want: "allow", cmds: []string{`echo y > ".eric/scratch/2026-01-01-x/f$(date +%s).txt"`,
 			`echo y > .eric/scratch/2026-01-01-x/f$RANDOM.txt`, `sort in > "$HOME/.eric/scratch/2026-01-01-x/$(id -u).txt"`,
-			`cd "$d" && echo y > .eric/scratch/2026-01-01-x/f$(date +%s).txt`}},
+			`cd "$d" && echo y > .eric/scratch/2026-01-01-x/f$(date +%s).txt`,
+			// a bare dynamic name after a cd into scratch, and $PWD, which is the directory the guard followed
+			`cd .eric/scratch/2026-01-01-x && for n in 1 2; do echo y > "out-$n.txt"; done`,
+			`cd .eric/scratch/2026-01-01-x && L=$PWD/a.log; echo y > "$L"`}},
+		// a bare dynamic name outside scratch, or after a cd the guard cannot follow, is not placed
+		{want: "deny", cmds: []string{`echo y > "f$RANDOM.txt"`, `cd "$d" && echo y > "f$RANDOM.txt"`}},
 		// a dynamic directory, or one that climbs out of scratch, is not placed, so it still denies
 		{want: "deny", cmds: []string{`echo y > ".eric/scratch/$(date +%F)/f.txt"`, `echo y > ".eric/scratch/x/../../tracked$(date).txt"`}},
 		// a var set on the && right side keeps its literal (the cd-ok world) and is checked empty (cd failed),
@@ -873,7 +977,7 @@ func TestChecks(t *testing.T) {
 		post := slices.ContainsFunc(postChecks, func(c postCheck) bool { return c.name == check })
 		t.Run(check, func(t *testing.T) {
 			for i, g := range groups {
-				t.Run(strconv.Itoa(i), func(t *testing.T) { g.run(t, check, post) })
+				t.Run(g.name(i), func(t *testing.T) { g.run(t, check, post) })
 			}
 		})
 	}
@@ -926,7 +1030,7 @@ func TestSmartPunctInCommitMessage(t *testing.T) {
 	config(".", "eric-agent.commit", "on")(f)
 	in := cmdInput(f.repo, "git commit -m 'fix "+string(rune(0x2014))+" bug'")
 	in["tool_name"] = "Bash"
-	if o := runPreHook(t, "claude", in); o.kind != "deny" || !strings.Contains(o.reason, "smart punctuation") {
+	if o := runPreHook(t, "claude", in); o.kind != "deny" || o.reason != smartPunctMsg {
 		t.Errorf("got %q (%s), want deny with the smart punctuation message", o.kind, o.reason)
 	}
 }
@@ -969,7 +1073,7 @@ func TestJustDryRunRunsNothing(t *testing.T) {
 	for _, cmd := range []string{"just --command touch {real}/ran", "just -c touch {real}/ran", "just --init", "just --edit"} {
 		runPreHook(t, "claude", cmdInput(filepath.Join(f.repo, "jb"), f.expand(cmd)), "git-add-before-nix")
 	}
-	if exists(filepath.Join(f.real, "ran")) {
+	if workspace.Exists(filepath.Join(f.real, "ran")) {
 		t.Error("the check ran the agent's just --command")
 	}
 	if got, _ := os.ReadFile(filepath.Join(f.real, "jb/justfile")); !strings.Contains(string(got), "latexmk") {
@@ -1022,26 +1126,36 @@ func TestWarnCommentBlockLocation(t *testing.T) {
 	}
 }
 
-// a treefmt that hangs is given up on, so the edit's other post checks still report
-func TestTreefmtOnEditGivesUp(t *testing.T) {
+// direnvRepo is an allowed direnv folder whose .envrc puts a stub treefmt with script as its body on PATH,
+// beside a file.txt for the stub to format
+func direnvRepo(t *testing.T, script string) string {
+	t.Helper()
 	if _, err := exec.LookPath("direnv"); err != nil {
 		t.Skip("direnv is not on PATH")
 	}
+	// direnv exec does not match an allow made through a symlinked path like /tmp
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	for path, content := range map[string]string{".envrc": "PATH_add bin\n", "bin/treefmt": "#!/bin/sh\nsleep 30\n", "file.txt": "raw\n"} {
+	for path, content := range map[string]string{".envrc": "PATH_add bin\n", "bin/treefmt": "#!/bin/sh\n" + script, "file.txt": "raw\n"} {
 		_ = os.MkdirAll(filepath.Dir(filepath.Join(dir, path)), 0o755)
 		if err := os.WriteFile(filepath.Join(dir, path), []byte(content), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
+	// a private direnv allow list and config keep the user's direnv state out of the test
 	t.Setenv("XDG_DATA_HOME", dir+"/xdg")
 	t.Setenv("XDG_CONFIG_HOME", dir+"/xdg")
 	if out, err := exec.Command("direnv", "allow", dir).CombinedOutput(); err != nil {
 		t.Fatalf("direnv allow: %v\n%s", err, out)
 	}
+	return dir
+}
+
+// a treefmt that hangs is given up on, so the edit's other post checks still report
+func TestTreefmtOnEditGivesUp(t *testing.T) {
+	dir := direnvRepo(t, "sleep 30\n")
 	saved := treefmtTimeout
 	defer func() { treefmtTimeout = saved }()
 	treefmtTimeout = 2 * time.Second
@@ -1050,18 +1164,6 @@ func TestTreefmtOnEditGivesUp(t *testing.T) {
 	run([]string{"post", "claude", "treefmt-on-edit"}, bytes.NewReader(raw), io.Discard, io.Discard)
 	if took := time.Since(start); took > 10*time.Second {
 		t.Errorf("treefmt-on-edit took %v", took)
-	}
-}
-
-// on a filesystem that ignores case, a tracked file written under another case is still that file
-func TestTrackedIgnoresCase(t *testing.T) {
-	f := newFixture(t)
-	upper := filepath.Join(f.repo, "TRACKED.txt")
-	if !exists(upper) {
-		t.Skip("the filesystem tells case apart")
-	}
-	if !tracked(upper) {
-		t.Error("TRACKED.txt does not count as tracked.txt")
 	}
 }
 
@@ -1096,30 +1198,7 @@ func TestMonitorRunsShellChecks(t *testing.T) {
 
 // a stub treefmt that rewrites the file and fails shows the hook ran it and still exits silently
 func TestTreefmtOnEditRunsTreefmt(t *testing.T) {
-	if _, err := exec.LookPath("direnv"); err != nil {
-		t.Skip("direnv is not on PATH")
-	}
-	// direnv exec does not match an allow made through a symlinked path like /tmp
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for path, content := range map[string]string{
-		".envrc":      "PATH_add bin\n",
-		"bin/treefmt": "#!/bin/sh\nprintf \"formatted\\n\" >\"$1\"\nexit 1\n",
-		"file.txt":    "raw\n",
-	} {
-		_ = os.MkdirAll(filepath.Dir(filepath.Join(dir, path)), 0o755)
-		if err := os.WriteFile(filepath.Join(dir, path), []byte(content), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// a private direnv allow list and config keep the user's direnv state out of the test
-	t.Setenv("XDG_DATA_HOME", dir+"/xdg")
-	t.Setenv("XDG_CONFIG_HOME", dir+"/xdg")
-	if out, err := exec.Command("direnv", "allow", dir).CombinedOutput(); err != nil {
-		t.Fatalf("direnv allow: %v\n%s", err, out)
-	}
+	dir := direnvRepo(t, "printf \"formatted\\n\" >\"$1\"\nexit 1\n")
 	raw, _ := json.Marshal(map[string]any{"cwd": dir, "tool_input": map[string]any{"command": "", "file_path": dir + "/file.txt", "content": ""}})
 	var stdout bytes.Buffer
 	if code := run([]string{"post", "claude", "treefmt-on-edit"}, bytes.NewReader(raw), &stdout, io.Discard); code != 0 || stdout.Len() > 0 {

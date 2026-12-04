@@ -68,6 +68,14 @@ test:
     trap 'just ntfy test $?' EXIT
     nh os test
 
+# regenerate the guard's command specs from the flake's pinned gh and git, and fail on any drift
+[group('guard')]
+[script]
+guard-specs:
+    cd -- {{ justfile_directory() }}/modules/eric/ai/guard
+    nix shell --inputs-from {{ justfile_directory() }} nixpkgs#go nixpkgs#git nixpkgs#gh --command go run ./internal/cli/specs/gen/main.go
+    git diff --exit-code -- internal/cli/specs
+
 # garbage collect unused nix store entries
 [group('system')]
 gc:

@@ -1,6 +1,11 @@
 package main
 
-import "regexp"
+import (
+	"regexp"
+
+	"agent-guard/internal/cli"
+	"agent-guard/internal/shell"
+)
 
 var (
 	hooksPathKey = regexp.MustCompile(`^core\.hookspath$`)
@@ -11,7 +16,7 @@ var (
 	gitInfoAttrPath = regexp.MustCompile(`(?:^|[/=])\.git/(?:[^/\s]+/)*info/attributes$`)
 )
 
-const gitHookReason = "is under .git/hooks. Agents never add or change git hooks; the user owns them, and they run on commit and push."
+const gitHookReason = "is under .git/hooks. Agents never add or change git hooks. The user owns them, and they run on commit and push."
 
 var (
 	isGitHook     = pathIs(gitHooksPath)
@@ -22,7 +27,10 @@ var (
 // a hook under .git/hooks, or skipping the hooks git runs with --no-verify or commit -n
 func blockHookBypass(h *hook) decision {
 	for _, c := range h.calls {
-		g := c.gitArgs()
+		g, ok := c.Git()
+		if !ok {
+			continue
+		}
 		// setting core.hooksPath moves where git looks for hooks
 		if setsConfigKey(g, hooksPathKey) {
 			return deny("Only the user sets core.hooksPath. Repointing it moves git's hooks and bypasses the repo's pre-commit, commit-msg, and pre-push hooks.")
@@ -36,7 +44,7 @@ func blockHookBypass(h *hook) decision {
 		return deny(w.report(isGitHook) + " " + gitHookReason)
 	}
 	if _, ok := writeOnto(h, isGitInfoAttr); ok {
-		return deny("Only the user edits .git/info/attributes; it holds the agent-verbatim and agent-generated opt-outs.")
+		return deny("Only the user edits .git/info/attributes. It holds the agent-verbatim and agent-generated opt-outs.")
 	}
 	if name, ok := namedByNonReader(h, gitHooksName, isGitHook); ok {
 		return deny(name + " " + gitHookReason)
@@ -49,12 +57,12 @@ func blockHookBypass(h *hook) decision {
 
 // skipsHooks reports a git command that skips the hooks git would run: --no-verify on commit, merge,
 // pull, or push, and -n on commit, where it means --no-verify (-n is dry-run or no-stat elsewhere)
-func skipsHooks(g []string) bool {
-	switch at(g, 0) {
+func skipsHooks(r cli.Result) bool {
+	switch shell.At(shell.GitSub(r), 0) {
 	case "commit":
-		return parseArgs("git commit", g[1:]).has("--no-verify", "-n")
+		return r.Has("--no-verify", "-n").Possible()
 	case "merge", "pull", "push":
-		return parseArgs("git "+g[0], g[1:]).has("--no-verify")
+		return r.Has("--no-verify").Possible()
 	}
 	return false
 }

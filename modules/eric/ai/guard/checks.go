@@ -8,6 +8,7 @@ type meta struct {
 	tools []string
 }
 
+// info is the meta both check kinds embed, which lets pick and toolsOf take either kind
 func (m meta) info() meta { return m }
 
 // a pre check runs before a tool call and returns a decision. a check that panics denies

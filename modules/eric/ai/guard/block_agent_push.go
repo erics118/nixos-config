@@ -4,31 +4,32 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"agent-guard/internal/cli"
+	"agent-guard/internal/shell"
 )
 
 // gate agent pushes on `git config eric-agent.push`: off (default), ask, or on. eric-agent-scratch- branches are never pushed
 func blockAgentPush(h *hook) decision {
-	if d := h.configOverride(); d.kind != "" {
+	if d := h.configOverride(); d.kind != allow {
 		return d
 	}
-	repos, d := h.gateRepos(func(g []string) bool {
-		pushes := g[0] == "push" || g[0] == "send-pack" ||
-			((g[0] == "subtree" || g[0] == "lfs") && slices.Contains(g[1:], "push"))
-		return pushes && !(g[0] == "push" && gitDryRun(g))
+	repos, d := h.gateRepos(func(r cli.Result, s string) bool {
+		pushes := s == "push" || s == "send-pack" || ((s == "subtree" || s == "lfs") && slices.Contains(r.Operands, "push"))
+		return pushes && !(s == "push" && gitDryRun(r) == cli.Yes)
 	})
-	if d.kind != "" {
+	if d.kind != allow {
 		return d
 	}
 	// eric-agent-scratch- branches are throwaway, so they never leave the machine, whatever the setting.
 	// a push names its remote, unless --repo does, then the refspecs it pushes
-	pushesAgentScratch := h.anyCall(func(c call) bool {
-		g := c.gitArgs()
-		if at(g, 0) != "push" {
+	pushesAgentScratch := h.anyCall(func(c shell.Call) bool {
+		r, ok := c.Git()
+		if !ok || r.Is("git", "push") != cli.Yes {
 			return false
 		}
-		p := parseArgs("git push", g[1:])
-		refspecs := p.operands
-		if !p.has("--repo") {
+		refspecs := r.Operands
+		if r.Has("--repo") == cli.No {
 			refspecs = refspecs[min(1, len(refspecs)):]
 		}
 		return slices.ContainsFunc(refspecs, func(w string) bool { return strings.Contains(w, agentScratch) })

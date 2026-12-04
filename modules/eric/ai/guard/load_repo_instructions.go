@@ -1,11 +1,11 @@
 package main
 
 import (
-	"bytes"
 	"cmp"
 	"os"
 	"path/filepath"
-	"strings"
+
+	"agent-guard/internal/workspace"
 )
 
 // Claude Code loads instruction files only from the session's folder and the folders above it.
@@ -21,12 +21,12 @@ func loadRepoInstructions(h *hook) decision {
 	if inst == "" {
 		return decision{}
 	}
-	cwd := cmp.Or(realpath(h.cwd), h.cwd)
-	if dir := filepath.Dir(inst); cwd == dir || strings.HasPrefix(cwd, dir+"/") {
+	cwd := cmp.Or(workspace.Real(h.cwd), h.cwd)
+	if workspace.Under(cwd, filepath.Dir(inst)) {
 		return decision{}
 	}
 	marker := "Project instructions from " + inst
-	if seen, err := os.ReadFile(h.transcript); err == nil && bytes.Contains(seen, []byte(marker)) {
+	if h.shownBefore(marker) {
 		return decision{}
 	}
 	text, err := os.ReadFile(inst)
@@ -46,14 +46,13 @@ func loadRepoInstructions(h *hook) decision {
 // instructionsFor is the AGENTS.md or CLAUDE.md in dir or the nearest folder above it, below home, or "".
 // ~/.claude holds the user-level CLAUDE.md, which every session loads
 func instructionsFor(dir string) string {
-	home := os.Getenv("HOME")
-	home = cmp.Or(realpath(home), home)
+	home := workspace.Home()
 	for ; dir != home && dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
 		if dir == home+"/.claude" {
 			return ""
 		}
 		for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
-			if p := filepath.Join(dir, name); isFile(p) {
+			if p := filepath.Join(dir, name); workspace.IsFile(p) {
 				return p
 			}
 		}

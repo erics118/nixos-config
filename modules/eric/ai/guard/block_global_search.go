@@ -1,6 +1,7 @@
 package main
 
 import (
+	"agent-guard/internal/shell"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -19,7 +20,7 @@ func atRoot(p string) bool {
 	if searchRoot.MatchString(p) {
 		return true
 	}
-	clean := resolveIn("/", p)
+	clean := shell.ResolveIn("/", p)
 	return absolute(p) && (searchRoot.MatchString(clean) || clean == filepath.Clean(os.Getenv("HOME")))
 }
 
@@ -28,7 +29,7 @@ func atRoot(p string) bool {
 // a relative path counts from where the search runs, after any cd in the command
 func blockGlobalSearch(h *hook) decision {
 	for _, c := range h.calls {
-		if !slices.Contains(searchTools, c.tool()) {
+		if !slices.Contains(searchTools, c.Program()) {
 			continue
 		}
 		paths := searchPaths(c)
@@ -44,37 +45,37 @@ func blockGlobalSearch(h *hook) decision {
 		root := slices.ContainsFunc(paths, atRoot)
 		// a cd's own target counts. without one, . stays allowed, so a session started in ~ can still search it,
 		// but a path such as .. climbs from the harness cwd
-		dirs := c.dirs()
-		if !c.moved {
+		dirs := c.Dirs()
+		if !c.Moved {
 			dirs = []string{h.cwd}
 			relative = slices.DeleteFunc(relative, func(p string) bool { return p == "." || p == "./" })
 		}
 		for _, d := range dirs {
-			root = root || slices.ContainsFunc(relative, func(p string) bool { return atRoot(resolveIn(d, p)) })
+			root = root || slices.ContainsFunc(relative, func(p string) bool { return atRoot(shell.ResolveIn(d, p)) })
 		}
 		if root {
 			return deny("find, fd, rg, or grep rooted at a filesystem-wide directory (/, /nix, ~, $HOME, /home/<user>, /Users/<user>, or a system root) scans far too much and can hang on special mounts. Search from a specific directory instead (e.g. `fd <pattern> .` or `fd <pattern> /path/to/project`).")
 		}
-		if c.mayBeHome && len(relative) > 0 {
-			return deny("a relative search after an unquoted `cd $var` / `cd $(...)`: if the expansion is empty, cd goes to $HOME and the search scans all of it. Guard it: `cd -- \"${var:?}\"`.")
+		if c.MayBeHome && len(relative) > 0 {
+			return deny("A relative search after an unquoted `cd $var` or `cd $(...)` scans all of $HOME when the expansion is empty, since cd then goes there. Guard it: `cd -- \"${var:?}\"`.")
 		}
 	}
 	return decision{}
 }
 
 // searchesHere reports a search that scans the current directory when it names no path
-func searchesHere(c call) bool {
-	return c.tool() != "grep" || c.parsed().has("-r", "-R", "--recursive", "--dereference-recursive")
+func searchesHere(c shell.Call) bool {
+	return c.Program() != "grep" || c.Parsed().Has("-r", "-R", "--recursive", "--dereference-recursive")
 }
 
 var findLeading = regexp.MustCompile(`^-([HLPEXdsx]|O[0-9]*)$`)
 
 // find takes its roots before the first expression word, after options like -H, -L, -P, -O3, or -D debug.
 // fd, rg, and grep take the pattern first and paths after it, unless --files, -e, -f, or a path flag names them
-func searchPaths(c call) []string {
-	a := c.args()
+func searchPaths(c shell.Call) []string {
+	a := c.Args()
 	var out []string
-	if c.tool() == "find" {
+	if c.Program() == "find" {
 		for len(a) > 0 {
 			switch {
 			case findLeading.MatchString(a[0]):
@@ -98,15 +99,15 @@ func searchPaths(c call) []string {
 		}
 		return out
 	}
-	p := c.parsed()
-	out = p.operands
+	p := c.Parsed()
+	out = p.Operands
 	// fd takes no pattern option, and rg and grep take no pattern word once -e or -f names one
-	patternFlag := c.tool() != "fd" && p.has("-e", "-f", "--regexp", "--file")
-	if !p.has("--files") && !patternFlag && len(out) > 0 {
+	patternFlag := c.Program() != "fd" && p.Has("-e", "-f", "--regexp", "--file")
+	if !p.Has("--files") && !patternFlag && len(out) > 0 {
 		out = out[1:]
 	}
 	for _, name := range []string{"--base-directory", "--search-path"} {
-		if dir, ok := p.value(name); ok {
+		if dir, ok := p.Value(name); ok {
 			out = append(out, dir)
 		}
 	}

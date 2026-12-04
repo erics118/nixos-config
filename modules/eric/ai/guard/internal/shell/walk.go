@@ -1,4 +1,4 @@
-package main
+package shell
 
 import (
 	"fmt"
@@ -11,9 +11,9 @@ import (
 
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
-)
 
-var parser = syntax.NewParser(syntax.Variant(syntax.LangZsh))
+	"agent-guard/internal/workspace"
+)
 
 // nested scripts and function calls are followed this many levels deep. deeper ones deny
 const maxDepth = 16
@@ -148,7 +148,7 @@ func (s *state) cdTo(p string) {
 	}
 	var to []string
 	for _, d := range bases {
-		r := resolveIn(d, p)
+		r := ResolveIn(d, p)
 		switch {
 		case r == "":
 		case globChars.MatchString(r):
@@ -166,9 +166,9 @@ func (s *state) cdTo(p string) {
 	s.maybe = to
 }
 
-// resolveIn expands a leading ~, ~user, $HOME, or $PWD and joins a relative path onto dir.
+// ResolveIn expands a leading ~, ~user, $HOME, or $PWD and joins a relative path onto dir.
 // it returns "" when the result depends on something unknown
-func resolveIn(dir, p string) string {
+func ResolveIn(dir, p string) string {
 	home := os.Getenv("HOME")
 	switch {
 	case p == "~" || strings.HasPrefix(p, "~/"):
@@ -193,7 +193,7 @@ func resolveIn(dir, p string) string {
 		p = dir + p[len("$PWD"):]
 	}
 	// a variable the command never set, such as $TMPDIR, has the value the guard's own environment gives it
-	known := !strings.Contains(p, "$(")
+	known := !strings.Contains(p, Unknown)
 	p = os.Expand(p, func(name string) string {
 		v, ok := os.LookupEnv(name)
 		known = known && ok && name != ""
@@ -214,9 +214,9 @@ func resolveIn(dir, p string) string {
 var cdFlags = regexp.MustCompile(`^-[LPe@qs]+$`)
 
 // apply records what a cd, pushd, popd, unset, or variable-reading builtin does to the shell
-func (s *state) apply(c call) {
-	args := c.args()
-	switch c.tool() {
+func (s *state) apply(c Call) {
+	args := c.Args()
+	switch c.Program() {
 	case "cd", "pushd":
 		i := 0
 		for i < len(args) && cdFlags.MatchString(args[i]) {
@@ -227,9 +227,9 @@ func (s *state) apply(c call) {
 		}
 		top := s.dir
 		switch rest := args[i:]; {
-		case len(rest) == 0 && c.tool() == "cd":
+		case len(rest) == 0 && c.Program() == "cd":
 			s.setDir(os.Getenv("HOME"))
-		case len(rest) == 1 && rest[0] == "-" && c.tool() == "cd":
+		case len(rest) == 1 && rest[0] == "-" && c.Program() == "cd":
 			s.setDir(s.prev)
 		case len(rest) != 1 || strings.HasPrefix(rest[0], "-") || strings.HasPrefix(rest[0], "+"):
 			s.setDir("")
@@ -239,7 +239,7 @@ func (s *state) apply(c call) {
 		default:
 			s.cdTo(rest[0])
 		}
-		if c.tool() == "pushd" {
+		if c.Program() == "pushd" {
 			s.stack = append(s.stack, top)
 		}
 	case "popd":
@@ -297,7 +297,7 @@ func (s *state) assign(a *syntax.Assign, export bool) {
 
 // walker collects every simple command with the state the shell is in when it runs
 type walker struct {
-	calls   []call
+	calls   []Call
 	visited map[*syntax.CallExpr]bool
 	// missed counts the calls only the fallback reached
 	missed int
@@ -308,12 +308,12 @@ type walker struct {
 }
 
 // parseCalls walks the agent's command, keeping where each top-level word sits in it
-func parseCalls(src, cwd string) ([]call, error) { return walk(src, cwd, true) }
+func parseCalls(src, cwd string) ([]Call, error) { return walk(src, cwd, true) }
 
 // parseScript walks shell code from elsewhere, such as a git alias body, whose positions name nothing in the command
-func parseScript(src, cwd string) ([]call, error) { return walk(src, cwd, false) }
+func parseScript(src, cwd string) ([]Call, error) { return walk(src, cwd, false) }
 
-func walk(src, cwd string, spans bool) ([]call, error) {
+func walk(src, cwd string, spans bool) ([]Call, error) {
 	w := walker{visited: map[*syntax.CallExpr]bool{}, spans: spans}
 	err := w.file(src, newState(cwd), 0)
 	return w.calls, err
@@ -323,7 +323,7 @@ func (w *walker) file(src string, st *state, depth int) error {
 	if depth > maxDepth {
 		return fmt.Errorf("scripts nest more than %d levels deep", maxDepth)
 	}
-	f, err := parser.Parse(strings.NewReader(src), "")
+	f, err := parse(src)
 	if err != nil {
 		if depth > 0 {
 			return fmt.Errorf("%v in the nested script: %s", err, src)
@@ -396,21 +396,7 @@ func (w *walker) stmt(s *syntax.Stmt, st *state, depth int) error {
 	case *syntax.IfClause:
 		return w.ifClause(c, st, depth)
 	case *syntax.CaseClause:
-		if err := w.inner(c.Word, st, depth); err != nil {
-			return err
-		}
-		arms := []*state{}
-		for _, item := range c.Items {
-			arm := st.clone()
-			if err := w.stmts(item.Stmts, arm, depth); err != nil {
-				return err
-			}
-			arms = append(arms, arm)
-		}
-		for _, arm := range arms {
-			st.merge(arm)
-		}
-		return nil
+		return w.caseClause(c, st, depth)
 	case *syntax.WhileClause:
 		return w.loop(st, depth, func(in *state) error {
 			if err := w.stmts(c.Cond, in, depth); err != nil {
@@ -419,30 +405,9 @@ func (w *walker) stmt(s *syntax.Stmt, st *state, depth int) error {
 			return w.stmts(c.Do, in, depth)
 		})
 	case *syntax.ForClause:
-		var name string
-		if it, ok := c.Loop.(*syntax.WordIter); ok {
-			name = it.Name.Value
-		}
-		if err := w.inner(c.Loop, st, depth); err != nil {
-			return err
-		}
-		return w.loop(st, depth, func(in *state) error {
-			if name != "" {
-				in.vars[name] = shellVar{exported: in.vars[name].exported}
-			}
-			return w.stmts(c.Do, in, depth)
-		})
+		return w.forClause(c, st, depth)
 	case *syntax.DeclClause:
-		if err := w.declare(c, st, depth); err != nil {
-			return err
-		}
-		for _, a := range c.Args {
-			if err := w.inner(a, st, depth); err != nil {
-				return err
-			}
-			st.assign(a, c.Variant != nil && c.Variant.Value == "export")
-		}
-		return nil
+		return w.declare(c, st, depth)
 	case *syntax.FuncDecl:
 		if c.Name != nil {
 			st.funcs[c.Name.Value] = c.Body
@@ -574,16 +539,16 @@ func (w *walker) inner(node syntax.Node, st *state, depth int) error {
 	return err
 }
 
-func (s *state) redirs(rs []*syntax.Redirect, top bool) []redir {
-	var out []redir
+func (s *state) redirs(rs []*syntax.Redirect, top bool) []Redir {
+	var out []Redir
 	for _, r := range rs {
 		word, alt := s.maybeWord(r.Word)
-		rd := redir{op: r.Op, word: word, alt: alt}
+		rd := Redir{Op: r.Op, Word: word, Alt: alt}
 		if r.Hdoc != nil {
 			h := s.word(r.Hdoc)
 			rd.hdoc = &h
 			if top {
-				rd.hdocSpan = &[2]int{int(r.Hdoc.Pos().Offset()), int(r.Hdoc.End().Offset())}
+				rd.HdocSpan = &[2]int{int(r.Hdoc.Pos().Offset()), int(r.Hdoc.End().Offset())}
 			}
 		}
 		out = append(out, rd)
@@ -595,22 +560,22 @@ func (w *walker) call(ce *syntax.CallExpr, rs []*syntax.Redirect, st *state, dep
 	w.visited[ce] = true
 	top := w.spans && depth == 0
 	c := st.newCall(rs, top)
-	c.env = st.env(ce.Assigns)
+	c.Env = st.env(ce.Assigns)
 	for _, a := range ce.Args {
 		words := st.fields(a)
-		c.argv = append(c.argv, words...)
+		c.Argv = append(c.Argv, words...)
 		for range words {
 			c.dyn = append(c.dyn, st.dynamic(a))
 			if top {
-				c.spans = append(c.spans, [2]int{int(a.Pos().Offset()), int(a.End().Offset())})
+				c.Spans = append(c.Spans, [2]int{int(a.Pos().Offset()), int(a.End().Offset())})
 			}
 		}
 	}
 	if len(ce.Args) > 0 && st.opaque(ce.Args[0]) {
-		c.hidden = hiddenName
+		c.Hidden = hiddenName
 	}
 	if runsZshCode(ce) {
-		c.hidden = hiddenZsh
+		c.Hidden = hiddenZsh
 	}
 	out := callsOf(c)
 	w.calls = append(w.calls, out...)
@@ -633,23 +598,34 @@ func (w *walker) call(ce *syntax.CallExpr, rs []*syntax.Redirect, st *state, dep
 		for _, a := range ce.Assigns {
 			st.assign(a, false)
 		}
-		return w.scripts(out, nil, st, depth)
+		return w.shellCode(out, nil, st, depth)
 	}
+	// the last call is the command behind any wrapper, or find's last action
 	real := out[len(out)-1]
 	// a function call runs its body in this shell, where the definition left it
-	if body, ok := st.funcs[real.tool()]; ok && len(real.prefix) == 0 {
+	if body, ok := st.funcs[real.Program()]; ok && len(real.prefix) == 0 {
 		return w.inlined(body, st, depth+1)
 	}
-	if err := w.scripts(out, ce.Assigns, st, depth); err != nil {
+	if err := w.shellCode(out, ce.Assigns, st, depth); err != nil {
 		return err
 	}
-	st.apply(real)
+	if inShell(real) {
+		st.apply(real)
+	}
 	return nil
 }
 
+// inShell reports a call the shell runs itself: one behind no wrapper, or only behind builtin, command, noglob,
+// nocorrect, or time. a wrapper or find runs it as a child process, which cannot move the shell or set its variables
+func inShell(c Call) bool {
+	return !slices.ContainsFunc(c.prefix, func(w string) bool {
+		return !strings.HasPrefix(w, "-") && !slices.Contains([]string{"builtin", "command", "noglob", "nocorrect", "time"}, w)
+	})
+}
+
 // newCall is a call with what the shell's state says about where and how it runs. top keeps its heredocs' positions
-func (s *state) newCall(rs []*syntax.Redirect, top bool) call {
-	return call{dir: s.dir, maybe: slices.Clone(s.maybe), moved: s.moved, mayBeHome: s.mayBeHome, piped: s.piped, pipe: s.pipe, redirs: s.redirs(rs, top)}
+func (s *state) newCall(rs []*syntax.Redirect, top bool) Call {
+	return Call{Dir: s.dir, Maybe: slices.Clone(s.maybe), Moved: s.moved, MayBeHome: s.mayBeHome, Piped: s.piped, Pipe: s.pipe, Redirs: s.redirs(rs, top)}
 }
 
 func (w *walker) newPipe() int {
@@ -657,29 +633,75 @@ func (w *walker) newPipe() int {
 	return w.pipes
 }
 
-// declare records an export, local, or declare as a call with no command, so its assignments are checked like a prefix's
+// declare records an export, local, or declare as a call with no command, so its assignments are checked like a
+// prefix's, then applies the assignments to the shell
 func (w *walker) declare(c *syntax.DeclClause, st *state, depth int) error {
 	dc := st.newCall(nil, false)
-	dc.env = st.env(c.Args)
+	dc.Env = st.env(c.Args)
 	out := callsOf(dc)
 	w.calls = append(w.calls, out...)
-	return w.scripts(out, nil, st, depth)
+	if err := w.shellCode(out, nil, st, depth); err != nil {
+		return err
+	}
+	for _, a := range c.Args {
+		if err := w.inner(a, st, depth); err != nil {
+			return err
+		}
+		st.assign(a, c.Variant != nil && c.Variant.Value == "export")
+	}
+	return nil
 }
 
-// scripts walks the shell code each call runs. eval runs its script in this shell, so its cds and assignments stay.
+// caseClause walks each arm from the state before the case, then keeps what any arm may have left
+func (w *walker) caseClause(c *syntax.CaseClause, st *state, depth int) error {
+	if err := w.inner(c.Word, st, depth); err != nil {
+		return err
+	}
+	arms := []*state{}
+	for _, item := range c.Items {
+		arm := st.clone()
+		if err := w.stmts(item.Stmts, arm, depth); err != nil {
+			return err
+		}
+		arms = append(arms, arm)
+	}
+	for _, arm := range arms {
+		st.merge(arm)
+	}
+	return nil
+}
+
+// forClause walks a for loop, whose variable takes values the walk does not track
+func (w *walker) forClause(c *syntax.ForClause, st *state, depth int) error {
+	var name string
+	if it, ok := c.Loop.(*syntax.WordIter); ok {
+		name = it.Name.Value
+	}
+	if err := w.inner(c.Loop, st, depth); err != nil {
+		return err
+	}
+	return w.loop(st, depth, func(in *state) error {
+		if name != "" {
+			in.vars[name] = shellVar{exported: in.vars[name].exported}
+		}
+		return w.stmts(c.Do, in, depth)
+	})
+}
+
+// shellCode walks the shell code each call runs. eval runs its script in this shell, so its cds and assignments stay.
 // any other script runs in a child shell, which sees the call's assignments
-func (w *walker) scripts(out []call, assigns []*syntax.Assign, st *state, depth int) error {
+func (w *walker) shellCode(out []Call, assigns []*syntax.Assign, st *state, depth int) error {
 	for _, oc := range out {
-		for _, s := range oc.scripts {
-			if oc.tool() == "eval" {
+		for _, s := range oc.shellCode {
+			if oc.Program() == "eval" {
 				if err := w.file(s, st, depth+1); err != nil {
 					return err
 				}
 				continue
 			}
-			child := st.child(oc.dir)
+			child := st.child(oc.Dir)
 			// a wrapper's NAME=value words reach the child with values the walk does not track
-			for _, kv := range oc.env {
+			for _, kv := range oc.Env {
 				name, _, _ := strings.Cut(kv, "=")
 				child.vars[name] = shellVar{exported: true}
 			}
@@ -773,7 +795,11 @@ func (s *state) value(p *syntax.ParamExp) (string, bool) {
 	if !plainParam(p) {
 		return "", false
 	}
-	v := s.vars[p.Param.Value]
+	v, set := s.vars[p.Param.Value]
+	// the shell keeps PWD at the directory it is in, which the walk tracks
+	if !set && p.Param.Value == "PWD" && s.dir != "" {
+		return s.dir, true
+	}
 	// a maybeEmpty var reads as unknown everywhere this renders: command names and cd targets then stay
 	// opaque. only a redirect target resolves it, through maybeWord, which also checks the empty value
 	if v.maybeEmpty {
@@ -836,12 +862,12 @@ func (s *state) scratchSubst(cs *syntax.CmdSubst) (string, bool) {
 		return "", false
 	}
 	ce, ok := cs.Stmts[0].Cmd.(*syntax.CallExpr)
-	if !ok || len(ce.Args) == 0 || base(s.word(ce.Args[0])) != "new-scratch.sh" {
+	if !ok || len(ce.Args) == 0 || Base(s.word(ce.Args[0])) != "new-scratch.sh" {
 		return "", false
 	}
 	root := os.Getenv("HOME")
 	if s.dir != "" {
-		if top := gitOut(s.dir, "rev-parse", "--show-toplevel"); top != "" {
+		if top := workspace.GitOut(s.dir, "rev-parse", "--show-toplevel"); top != "" {
 			root = top
 		}
 	}
@@ -877,7 +903,7 @@ func (s *state) part(p syntax.WordPart) string {
 		// a variable this command set to a value the walk cannot see reads as a substitution, so the guard's own
 		// environment never stands in for it
 		if _, set := s.vars[p.Param.Value]; set {
-			return "$(...)"
+			return Unknown
 		}
 		return "$" + p.Param.Value
 	case *syntax.CmdSubst:
@@ -885,7 +911,7 @@ func (s *state) part(p syntax.WordPart) string {
 			return d
 		}
 	}
-	return "$(...)"
+	return Unknown
 }
 
 // literal is w's value when every part of it is known

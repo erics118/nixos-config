@@ -1,0 +1,4 @@
+# files tools write, which GitHub collapses in diffs and leaves out of language stats
+modules/eric/ai/guard/internal/cli/specs/*_gen.go linguist-generated=true
+flake.lock linguist-generated=true
+modules/eric/ai/claude/mods/tex-math/render/package-lock.json linguist-generated=true

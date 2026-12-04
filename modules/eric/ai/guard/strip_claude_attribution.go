@@ -1,9 +1,7 @@
 package main
 
 import (
-	"cmp"
 	"regexp"
-	"slices"
 	"strings"
 )
 
@@ -23,7 +21,7 @@ var (
 // strip claude attribution trailers from the messages of git commit commands before they run.
 // the system prompt hardcodes Co-Authored-By and settings do not reliably remove it (anthropics/claude-code#4287, #7543)
 func stripClaudeAttribution(h *hook) decision {
-	if !h.anyCall(func(c call) bool { return at(c.gitArgs(), 0) == "commit" }) || !attribution.MatchString(h.command) {
+	if !h.anyCall(isCommit) || !attribution.MatchString(h.command) {
 		return decision{}
 	}
 	s := h.command
@@ -41,36 +39,4 @@ func stripClaudeAttribution(h *hook) decision {
 	}
 	s = strings.TrimRight(s, "\n")
 	return decision{command: &s}
-}
-
-// commitMessages is the byte ranges in the command of each git commit's message: the word that holds a -m
-// or --message value, and the heredoc that -F - reads. only top-level calls keep their positions,
-// so a commit in a bash -c script or behind an alias is left alone
-func (h *hook) commitMessages() [][2]int {
-	var spans [][2]int
-	for _, c := range h.calls {
-		g := c.gitArgs()
-		if c.spans == nil || at(g, 0) != "commit" {
-			continue
-		}
-		// option words count from the one after commit
-		base := len(c.argv) - len(g) + 1
-		for _, o := range parseArgs("git commit", g[1:]).opts {
-			switch o.name {
-			case "-m", "--message":
-				spans = append(spans, c.spans[base+o.word])
-			case "-F", "--file":
-				if slices.Equal(o.values, []string{"-"}) {
-					for _, r := range c.redirs {
-						if r.hdocSpan != nil {
-							spans = append(spans, *r.hdocSpan)
-						}
-					}
-				}
-			}
-		}
-	}
-	// a word that splits into several fields gives each the same range
-	slices.SortFunc(spans, func(a, b [2]int) int { return cmp.Compare(a[0], b[0]) })
-	return slices.Compact(spans)
 }

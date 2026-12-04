@@ -1,6 +1,7 @@
 package main
 
 import (
+	"agent-guard/internal/shell"
 	"cmp"
 	"encoding/json"
 	"fmt"
@@ -14,9 +15,19 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-// a decision with no kind, no command, and no context lets the call through
+// verdict is what a check decides about a call, spelled as the harnesses' permissionDecision.
+// denied and asked are participles, since deny and ask name the functions that build those decisions
+type verdict string
+
+const (
+	allow  verdict = ""
+	denied verdict = "deny"
+	asked  verdict = "ask"
+)
+
+// a decision with no verdict, no command, and no context lets the call through
 type decision struct {
-	kind    string
+	kind    verdict
 	reason  string
 	command *string
 	// updated overrides fields of the tool input (updatedInput), such as a Write's content normalized to ASCII
@@ -28,8 +39,8 @@ type decision struct {
 	unapplied string
 }
 
-func deny(reason string) decision { return decision{kind: "deny", reason: reason} }
-func ask(reason string) decision  { return decision{kind: "ask", reason: reason} }
+func deny(reason string) decision { return decision{kind: denied, reason: reason} }
+func ask(reason string) decision  { return decision{kind: asked, reason: reason} }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 1 && args[0] == "checks" {
@@ -67,6 +78,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err != nil {
 		return failClosed(event, stdout, stderr, fmt.Sprintf("The guard could not parse the hook event: %v, so the call was not checked.", err))
 	}
+	// a harness always sends these. a run that names its checks, as the tests do, picks no checks by tool
+	if m := h.missing(); m != "" && len(names) == 0 {
+		return failClosed(event, stdout, stderr, fmt.Sprintf("The hook event has no %s, so the call was not checked.", m))
+	}
 	if event == "post" {
 		checks, missing := pick(postChecks, h.toolName, names)
 		if missing != "" {
@@ -84,7 +99,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	}
 	d := runPre(h, checks)
-	if d.kind == "" && d.command == nil && len(d.updated) == 0 && len(d.context) == 0 {
+	if d.kind == allow && d.command == nil && len(d.updated) == 0 && len(d.context) == 0 {
 		return 0
 	}
 	writeDecision(stdout, h, d)
@@ -104,13 +119,15 @@ func failClosed(event string, stdout, stderr io.Writer, reason string) int {
 // runPre combines the checks, then judges a rewritten command again, since the rewrite is what runs
 func runPre(h *hook, checks []preCheck) decision {
 	out := checkOnce(h, checks)
-	if out.kind == "deny" || out.command == nil || *out.command == h.command {
+	if out.kind == denied || out.command == nil || *out.command == h.command {
 		return out
 	}
+	// the copy forgets the first command, even when the rewrite is empty and is not parsed
 	again := *h
-	again.command, again.calls = *out.command, nil
+	again.command = *out.command
+	again.forget()
 	second := checkOnce(&again, checks)
-	if second.kind == "deny" || (second.kind == "ask" && out.kind == "") {
+	if second.kind == denied || (second.kind == asked && out.kind == allow) {
 		return second
 	}
 	return out
@@ -126,8 +143,8 @@ func checkOnce(h *hook, checks []preCheck) decision {
 		if err != nil {
 			return deny(fmt.Sprintf("The guard hooks could not parse this command, so they could not check it: %v. Rewrite it in plain bash syntax.", err))
 		}
-		if i := slices.IndexFunc(h.calls, func(c call) bool { return c.hidden != "" }); i >= 0 {
-			return deny(h.calls[i].hidden)
+		if i := slices.IndexFunc(h.calls, func(c shell.Call) bool { return c.Hidden != "" }); i >= 0 {
+			return deny(h.calls[i].Hidden)
 		}
 	}
 	var out decision
@@ -138,14 +155,14 @@ func checkOnce(h *hook, checks []preCheck) decision {
 			return deny(fmt.Sprintf("The guard check %s failed: %v, so the command was not checked.", name, err))
 		}
 		switch d.kind {
-		case "deny":
+		case denied:
 			if d.reason == "" {
 				d.reason = name + " blocked this."
 			}
 			return d
-		case "ask":
-			if out.kind == "" {
-				out.kind, out.reason = "ask", d.reason
+		case asked:
+			if out.kind == allow {
+				out.kind, out.reason = asked, d.reason
 				if out.reason == "" {
 					out.reason = name + " asks for approval."
 				}
@@ -179,7 +196,7 @@ func shape(harness string, d decision) decision {
 		return deny(cmp.Or(d.unapplied, "A guard check rewrote this call's input, which this harness cannot apply."))
 	}
 	if harness == "codex" {
-		if d.kind == "ask" {
+		if d.kind == asked {
 			return deny(d.reason + " Codex cannot ask for approval, so this was denied. Tell the user what to run.")
 		}
 		d.command = nil
@@ -227,7 +244,7 @@ func writeDecision(w io.Writer, h *hook, d decision) {
 		UpdatedInput             map[string]json.RawMessage `json:"updatedInput,omitempty"`
 		AdditionalContext        string                     `json:"additionalContext,omitempty"`
 	}
-	s := specific{HookEventName: "PreToolUse", PermissionDecision: d.kind, PermissionDecisionReason: d.reason}
+	s := specific{HookEventName: "PreToolUse", PermissionDecision: string(d.kind), PermissionDecisionReason: d.reason}
 	if len(d.context) > 0 {
 		s.AdditionalContext = strings.Join(d.context, "\n")
 	}

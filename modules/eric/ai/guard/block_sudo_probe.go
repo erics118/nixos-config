@@ -1,6 +1,7 @@
 package main
 
 import (
+	"agent-guard/internal/shell"
 	"os/exec"
 	"strings"
 )
@@ -8,8 +9,8 @@ import (
 // block sudo -n on macOS. it never prompts, so it reports sudo as unavailable even though
 // Touch ID would approve a plain sudo. elsewhere sudo -n is the right non-hanging check
 func blockSudoProbe(h *hook) decision {
-	if !h.anyCall(func(c call) bool {
-		return c.tool() == "sudo" && leadingArgs("sudo", c.args()).has("-n", "--non-interactive")
+	if !h.anyCall(func(c shell.Call) bool {
+		return c.Program() == "sudo" && shell.LeadingArgs("sudo", c.Args()).Has("-n", "--non-interactive")
 	}) {
 		return decision{}
 	}

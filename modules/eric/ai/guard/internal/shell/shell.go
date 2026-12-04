@@ -1,0 +1,112 @@
+// Package shell reads shell commands as zsh would run them: each simple command as a Call, with its words,
+// redirects, environment, and directory, and again behind each wrapper and inside each embedded script.
+package shell
+
+import (
+	"agent-guard/internal/cli"
+	"fmt"
+	"strings"
+
+	"mvdan.cc/sh/v3/syntax"
+)
+
+// parse reads src as zsh. each call gets its own parser, since a parser keeps state while it reads
+func parse(src string) (*syntax.File, error) {
+	return syntax.NewParser(syntax.Variant(syntax.LangZsh)).Parse(strings.NewReader(src), "")
+}
+
+// Unknown is how a word shows a value the walk cannot know: a command substitution, or a variable set to one.
+// a word holding it cannot be placed, so a check that reads words compares against it
+const Unknown = "$(...)"
+
+// Call is one simple command. a command behind a wrapper like env or sudo yields a second Call without the wrapper
+type Call struct {
+	Argv []string
+	// dyn marks a bare unquoted $var or $(...), which can expand to nothing
+	dyn    []bool
+	Redirs []Redir
+	// Wrapper marks the call as written, when a stripped copy follows it
+	Wrapper bool
+	// prefix holds the wrapper words a stripped call ran behind
+	prefix []string
+	// shellCode is the shell code the call runs: a shell's -c script or here-string, eval's words, a runner's command string
+	// such as tmux new-session's, or a command a git setting or an environment variable like GIT_PAGER names
+	shellCode []string
+	// Env is the NAME=value assignments the call runs with, from the shell or a wrapper like env
+	Env []string
+	// Dir is where the call runs, or "" when the guard cannot tell
+	Dir string
+	// Maybe lists the directories the call may run in, when dir is ""
+	Maybe []string
+	// Moved marks a dir that a cd, env -C, or sudo -D in the command changed
+	Moved bool
+	// MayBeHome marks a call after a cd that lands in $HOME when its variable is empty
+	MayBeHome bool
+	// Piped marks a call that reads the output of the command before it in a pipe
+	Piped bool
+	// Pipe numbers the pipeline the call is part of, or is 0 outside one
+	Pipe int
+	// Hidden says why the guard cannot see what this call runs, such as a name from $(...) or a script read from a pipe
+	Hidden string
+	// Spans is each argv word's byte range in the command, for a top-level call whose words are as written
+	Spans [][2]int
+	// git is the call resolved against the git spec, which Parse stores once aliases are expanded
+	git *cli.Result
+}
+
+const (
+	hiddenName   = "The guard cannot tell which program this command runs, since its name comes from a variable, a substitution, a glob, or an escape, so it cannot check it. Write the program name literally."
+	hiddenStdin  = "A shell here reads its script from standard input, so the guard hooks cannot check it. Pass the script with bash -c, a here-string, or a heredoc."
+	hiddenShell  = "This command runs a csh, tcsh, or fish script, whose syntax the guard cannot parse. Use bash or zsh."
+	hiddenInput  = "xargs here builds a command or a script from its input, which the guard cannot see. Loop over the input in the shell instead."
+	hiddenSetup  = "This command sets BASH_ENV or ZDOTDIR, or a git setting such as core.hooksPath or --config-env, which runs code the guard cannot see."
+	hiddenZsh    = "zsh's (e) expansion flag or an e or + glob qualifier runs code the guard cannot see. Write the command out."
+	hiddenProg   = "An interpreter here reads its program from standard input, so the guard cannot check it. Pass the program with -c or -e, a here-string, or a heredoc."
+	hiddenText   = "This awk or sed program runs a command, or writes to a file it names by an expression, which the guard cannot see. Write the output with a shell redirect instead."
+	hiddenAlias  = "The guard cannot read this git alias, since it runs in a repo the guard cannot tell, its text is more than one plain command, or it names a long chain of aliases. Run the git command it stands for."
+	hiddenRunner = "This runner has a global option the guard does not know, so it cannot tell which command the runner runs. Put the options after run or exec, or drop them."
+)
+
+type Redir struct {
+	Op   syntax.RedirOperator
+	Word string
+	// Alt is the target rendered with maybeEmpty vars empty (the cd-failed world), when that differs from
+	// word. a write check resolves it too, so an empty expansion that lands on a protected path is caught
+	Alt  string
+	hdoc *string
+	// HdocSpan is the heredoc body's byte range in the command, when the call is top level
+	HdocSpan *[2]int
+}
+
+// Parse walks the agent's command and expands each git alias in it once, so every check reads the command an
+// alias stands for. a shell alias's code is walked as a script, and an alias that keeps calling one is cut off
+// as a deep script is
+func Parse(src, cwd string) ([]Call, error) {
+	calls, err := parseCalls(src, cwd)
+	if err != nil {
+		return nil, err
+	}
+	a := &aliases{cwd: cwd, defs: map[string]string{}}
+	scripts := 0
+	for i := 0; i < len(calls); i++ {
+		s, dir := a.expand(&calls[i])
+		if s == "" {
+			continue
+		}
+		if scripts++; scripts > maxDepth {
+			return nil, fmt.Errorf("git aliases run more than %d shell commands", maxDepth)
+		}
+		more, err := parseScript(s, dir)
+		if err != nil {
+			return nil, err
+		}
+		calls = append(calls, more...)
+	}
+	// the words are final now, so each git call is resolved once for every check that reads it
+	for i := range calls {
+		if r, ok := calls[i].Git(); ok {
+			calls[i].git = &r
+		}
+	}
+	return calls, nil
+}

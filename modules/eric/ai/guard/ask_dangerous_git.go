@@ -1,56 +1,66 @@
 package main
 
-import "slices"
+import (
+	"slices"
+
+	"agent-guard/internal/cli"
+	"agent-guard/internal/ghpolicy"
+	"agent-guard/internal/shell"
+	"agent-guard/internal/workspace"
+)
 
 // prompt before git commands that rewrite history or discard uncommitted work.
 // asks rather than denies, so anything genuinely wanted is one confirmation away
 func askDangerousGit(h *hook) decision {
 	for _, c := range h.calls {
-		// gh pr checkout --force runs git reset --hard onto the pr head
-		forcedCheckout := c.tool() == "gh" && at(c.argv, 1) == "pr" && at(c.argv, 2) == "checkout" &&
-			parseArgs("gh pr checkout", c.argv[3:]).has("-f", "--force")
-		isPath := func(w string) bool { return slices.ContainsFunc(h.paths(c, w), exists) }
-		if g := c.gitArgs(); forcedCheckout || (g != nil && dangerousGit(g, isPath)) {
+		forcedCheckout := c.Program() == "gh" && ghpolicy.DiscardsWork(ghpolicy.Resolve(c.Argv))
+		isPath := func(w string) bool { return slices.ContainsFunc(h.paths(c, w), workspace.Exists) }
+		if r, ok := c.Git(); forcedCheckout || (ok && dangerousGit(r, isPath)) {
 			return ask("This git command rewrites history or discards uncommitted work. Approve it, or run it yourself.")
 		}
 	}
 	return decision{}
 }
 
-// dangerousGit reports a git command that rewrites history or discards work. isPath tells a path from a commit or branch
-func dangerousGit(g []string, isPath func(string) bool) bool {
-	p := parseArgs("git "+g[0], g[1:])
+// dangerousGit reports a git command that rewrites history or discards work. isPath tells a path from a commit or branch.
+// an option that makes it safe must be certain, and one that makes it dangerous only possible
+func dangerousGit(r cli.Result, isPath func(string) bool) bool {
+	if r.Help() {
+		return false
+	}
+	sub := shell.GitSub(r)
 	notPath := func(w string) bool { return !isPath(w) }
-	switch g[0] {
+	switch shell.At(sub, 0) {
 	case "filter-branch":
 		return true
 	// replace makes history read as other commits, and -d takes that back
 	case "replace":
-		return !p.has("-l", "--list")
+		return r.Has("-l", "--list") != cli.Yes
 	case "rebase":
-		return !p.has("--continue", "--abort", "--quit")
+		return r.Has("--continue", "--abort", "--quit") != cli.Yes
 	// a reset moves the branch when it names a commit. one that only unstages names paths, or nothing
 	case "reset":
-		return p.has("--hard", "--merge", "--keep", "--soft") || (len(p.pathspecs) == 0 && slices.ContainsFunc(p.operands, notPath))
+		return r.Has("--hard", "--merge", "--keep", "--soft").Possible() ||
+			(len(r.Pathspecs) == 0 && slices.ContainsFunc(r.Operands, notPath))
 	case "reflog":
-		return at(g, 1) == "expire"
+		return shell.At(sub, 1) == "expire"
 	// clean deletes without -f where clean.requireForce is off, and -i deletes what the user picks
 	case "clean":
-		return !p.has("-n", "--dry-run")
+		return r.Has("-n", "--dry-run") != cli.Yes
 	case "stash":
-		return at(g, 1) == "drop" || at(g, 1) == "clear"
+		return shell.At(sub, 1) == "drop" || shell.At(sub, 1) == "clear"
 	// a checkout of a path, named after -- or existing, discards its changes
 	case "checkout":
-		return p.has("-f", "-B", "--force") || len(p.pathspecs) > 0 || slices.ContainsFunc(p.operands, isPath)
+		return r.Has("-f", "-B", "--force").Possible() || len(r.Pathspecs) > 0 || slices.ContainsFunc(r.Operands, isPath)
 	case "switch":
-		return p.has("-f", "-C", "--force", "--force-create", "--discard-changes")
+		return r.Has("-f", "-C", "--force", "--force-create", "--discard-changes").Possible()
 	case "worktree":
-		return at(g, 1) == "remove" && p.has("-f", "--force")
+		return shell.At(sub, 1) == "remove" && r.Has("-f", "--force").Possible()
 	case "branch":
-		return p.has("-D") || (p.has("-d", "--delete") && p.has("-f", "--force"))
+		return r.Has("-D").Possible() || (r.Has("-d", "--delete").Possible() && r.Has("-f", "--force").Possible())
 	// restore discards worktree changes unless it only unstages with --staged and no --worktree
 	case "restore":
-		return !p.has("-S", "--staged") || p.has("-W", "--worktree")
+		return r.Has("-S", "--staged") != cli.Yes || r.Has("-W", "--worktree").Possible()
 	}
 	return false
 }

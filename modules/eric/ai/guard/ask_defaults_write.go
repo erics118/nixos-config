@@ -1,10 +1,13 @@
 package main
 
-import "slices"
+import (
+	"agent-guard/internal/shell"
+	"slices"
+)
 
 // prompt before defaults changes an app or system setting. reads stay allowed
 func askDefaultsWrite(h *hook) decision {
-	if h.anyCall(func(c call) bool { return c.tool() == "defaults" && defaultsWrites(c.args()) }) {
+	if h.anyCall(func(c shell.Call) bool { return c.Program() == "defaults" && defaultsWrites(c.Args()) }) {
 		return ask("defaults changes an app or system setting. Approve it, or run it yourself.")
 	}
 	return decision{}

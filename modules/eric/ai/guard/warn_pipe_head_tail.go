@@ -1,6 +1,7 @@
 package main
 
 import (
+	"agent-guard/internal/shell"
 	"slices"
 	"strings"
 
@@ -15,15 +16,15 @@ func warnPipeHeadTail(h *hook) decision {
 	saved := map[int]bool{}
 	warn := false
 	for _, c := range h.calls {
-		if t := c.tool(); (t == "head" || t == "tail") && readsOutput(c) && !saved[c.pipe] && !tailToEnd(c) {
+		if t := c.Program(); (t == "head" || t == "tail") && readsOutput(c) && !saved[c.Pipe] && !tailToEnd(c) {
 			warn = true
 		}
 		// a tee feeding head saves the output only if it keeps writing after head closes the pipe (-p or
 		// --output-error=warn); a plain tee exits on the broken pipe (GNU default) and truncates the file too
-		if c.tool() == "tee" && c.pipe != 0 && teeKeepsWriting(c) && slices.ContainsFunc(c.streams(), func(w string) bool {
-			return !strings.HasPrefix(w, "/dev/") && !strings.Contains(w, "$(...)")
+		if c.Program() == "tee" && c.Pipe != 0 && teeKeepsWriting(c) && slices.ContainsFunc(c.Streams(), func(w string) bool {
+			return !strings.HasPrefix(w, "/dev/") && !strings.Contains(w, shell.Unknown)
 		}) {
-			saved[c.pipe] = true
+			saved[c.Pipe] = true
 		}
 	}
 	if warn {
@@ -33,36 +34,36 @@ func warnPipeHeadTail(h *hook) decision {
 }
 
 // tailToEnd reports tail -n +N (or --lines +N), which prints from a line to the end, dropping nothing unseen
-func tailToEnd(c call) bool {
-	if c.tool() != "tail" {
+func tailToEnd(c shell.Call) bool {
+	if c.Program() != "tail" {
 		return false
 	}
-	v, ok := c.parsed().value("-n", "--lines")
+	v, ok := c.Parsed().Value("-n", "--lines")
 	return ok && strings.HasPrefix(v, "+")
 }
 
 // teeKeepsWriting reports a tee that keeps writing its file after a downstream reader closes the pipe:
 // -p, or --output-error set to warn or warn-nopipe. a plain tee exits on the broken pipe and truncates
-func teeKeepsWriting(c call) bool {
-	p := c.parsed()
-	if p.has("-p") {
+func teeKeepsWriting(c shell.Call) bool {
+	p := c.Parsed()
+	if p.Has("-p") {
 		return true
 	}
-	v, ok := p.value("--output-error")
+	v, ok := p.Value("--output-error")
 	return ok && (v == "warn" || v == "warn-nopipe")
 }
 
 // readsOutput reports a head or tail that reads another command's output: from a pipe, a <(...) operand,
 // or a < or <<< of a substitution. a file operand reads that file instead, and - names the pipe
-func readsOutput(c call) bool {
-	ops := c.parsed().operands
-	if c.piped && slices.Contains(ops, "-") {
+func readsOutput(c shell.Call) bool {
+	ops := c.Parsed().Operands
+	if c.Piped && slices.Contains(ops, "-") {
 		return true
 	}
-	if slices.ContainsFunc(ops, func(w string) bool { return w != "-" && w != "$(...)" }) {
+	if slices.ContainsFunc(ops, func(w string) bool { return w != "-" && w != shell.Unknown }) {
 		return false
 	}
-	return c.piped || slices.Contains(ops, "$(...)") || slices.ContainsFunc(c.redirs, func(r redir) bool {
-		return (r.op == syntax.RdrIn || r.op == syntax.WordHdoc) && strings.Contains(r.word, "$(...)")
+	return c.Piped || slices.Contains(ops, shell.Unknown) || slices.ContainsFunc(c.Redirs, func(r shell.Redir) bool {
+		return (r.Op == syntax.RdrIn || r.Op == syntax.WordHdoc) && strings.Contains(r.Word, shell.Unknown)
 	})
 }

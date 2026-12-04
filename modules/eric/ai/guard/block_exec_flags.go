@@ -1,6 +1,8 @@
 package main
 
-import "slices"
+import (
+	"agent-guard/internal/shell"
+)
 
 // the options, by tool, that run a command or write a file. a short one also counts inside a cluster, as -Hx or -mo
 var execOpts = map[string][]string{
@@ -20,14 +22,15 @@ func blockExecFlags(h *hook) decision {
 	return decision{}
 }
 
-func execFlag(c call) bool {
-	t := c.tool()
+func execFlag(c shell.Call) bool {
+	t := c.Program()
 	if t == "uniq" {
-		return len(c.parsed().operands) > 1
+		return len(c.Parsed().Operands) > 1
 	}
 	if flags, ok := execOpts[t]; ok {
-		return c.parsed().has(flags...)
+		return c.Parsed().Has(flags...)
 	}
-	g := c.gitArgs()
-	return slices.Contains([]string{"diff", "log", "show", "whatchanged"}, at(g, 0)) && parseArgs("git "+g[0], g[1:]).has("--output")
+	r, ok := c.Git()
+	_, m := shell.GitOutput(r)
+	return ok && m.Possible()
 }

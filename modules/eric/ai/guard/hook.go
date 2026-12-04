@@ -1,14 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
-	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
+
+	"agent-guard/internal/shell"
+	"agent-guard/internal/workspace"
 )
 
 // hook is one tool call as the harness reports it
@@ -18,16 +19,15 @@ type hook struct {
 	toolInput map[string]json.RawMessage
 	rawInput  json.RawMessage
 	command   string
-	calls     []call
+	calls     []shell.Call
 	// cwd is where the harness runs the command
 	cwd string
 	// transcript is the session's transcript file, which only Claude sends
 	transcript string
-	tools      map[string]bool
-	// aliases caches git alias lookups by repo and name
-	aliases map[string]string
-	// gitCommands caches the names git runs as commands, not aliases
-	gitCommands []string
+	// programs is what the parsed calls run. it, calls, and writes derive from command, and forget drops them
+	programs map[string]bool
+	// writes is written()'s answer for the parsed calls: nil until written() first runs, then never nil
+	writes []write
 	// dryRuns caches just's dry runs by directory and arguments
 	dryRuns map[string]dryRun
 }
@@ -43,7 +43,7 @@ func newHook(harness string, raw []byte) (*hook, error) {
 		return nil, err
 	}
 	h := &hook{harness: harness, toolName: in.ToolName, rawInput: in.ToolInput, cwd: in.Cwd, transcript: in.TranscriptPath,
-		tools: map[string]bool{}, aliases: map[string]string{}}
+		programs: map[string]bool{}}
 	if len(in.ToolInput) > 0 && string(in.ToolInput) != "null" {
 		if err := json.Unmarshal(in.ToolInput, &h.toolInput); err != nil {
 			return nil, err
@@ -54,6 +54,33 @@ func newHook(harness string, raw []byte) (*hook, error) {
 		h.cwd, _ = os.Getwd()
 	}
 	return h, nil
+}
+
+// missing is what the event lacks that its tool always sends, or "": a tool name, a Bash command,
+// a Monitor command or the ws socket its other form watches, and a file tool's file_path
+func (h *hook) missing() string {
+	isString := func(key string) bool {
+		var s string
+		raw, ok := h.toolInput[key]
+		return ok && string(raw) != "null" && json.Unmarshal(raw, &s) == nil
+	}
+	switch h.toolName {
+	case "":
+		return "tool name"
+	case "Bash":
+		if !isString("command") {
+			return "command"
+		}
+	case "Monitor":
+		if !isString("command") && h.toolInput["ws"] == nil {
+			return "command or ws socket"
+		}
+	case "Read", "Write", "Edit":
+		if !isString("file_path") {
+			return "file_path"
+		}
+	}
+	return ""
 }
 
 // str is a string field of tool_input, or ""
@@ -108,52 +135,41 @@ func deref(ps ...*string) []string {
 	return out
 }
 
-// parse reads the command's calls and the tools they run
+// parse reads the command's calls and the programs they run
 func (h *hook) parse() error {
-	calls, err := parseCalls(h.command, h.cwd)
+	calls, err := shell.Parse(h.command, h.cwd)
 	if err != nil {
 		return err
 	}
-	// git aliases expand here, once, so every check reads the command an alias stands for.
-	// a shell alias's code is walked as a script, and an alias that keeps calling one is cut off as a deep script is
-	scripts := 0
-	for i := 0; i < len(calls); i++ {
-		s, dir := h.expandAlias(&calls[i])
-		if s == "" {
-			continue
-		}
-		if scripts++; scripts > maxDepth {
-			return fmt.Errorf("git aliases run more than %d shell commands", maxDepth)
-		}
-		more, err := parseScript(s, dir)
-		if err != nil {
-			return err
-		}
-		calls = append(calls, more...)
-	}
+	h.forget()
 	h.calls = calls
 	for _, c := range calls {
-		h.tools[c.tool()] = true
+		h.programs[c.Program()] = true
 	}
 	return nil
 }
 
-func (h *hook) has(tools ...string) bool {
-	return slices.ContainsFunc(tools, func(t string) bool { return h.tools[t] })
+// forget drops what derives from the command: its calls, the programs they run, and what they write.
+// a rewritten command is judged on a copy of the hook, which forgets the first command's
+func (h *hook) forget() { h.calls, h.programs, h.writes = nil, map[string]bool{}, nil }
+
+// runs reports a call in the command that runs any of programs
+func (h *hook) runs(programs ...string) bool {
+	return slices.ContainsFunc(programs, func(p string) bool { return h.programs[p] })
 }
 
-func (h *hook) anyCall(f func(call) bool) bool { return slices.ContainsFunc(h.calls, f) }
+func (h *hook) anyCall(f func(shell.Call) bool) bool { return slices.ContainsFunc(h.calls, f) }
 
 // paths is path p as call c may see it: from its dir, or each directory a branch could have left.
 // a call whose dir the guard cannot tell at all falls back to the harness cwd
-func (h *hook) paths(c call, p string) []string {
-	dirs := c.dirs()
+func (h *hook) paths(c shell.Call, p string) []string {
+	dirs := c.Dirs()
 	if len(dirs) == 0 {
 		dirs = []string{h.cwd}
 	}
 	var out []string
 	for _, d := range dirs {
-		if r := resolveIn(d, p); r != "" {
+		if r := shell.ResolveIn(d, p); r != "" {
 			out = append(out, r)
 		}
 	}
@@ -166,7 +182,7 @@ func absolute(p string) bool {
 
 // a write is a target resolved to where it may land
 type write struct {
-	target
+	shell.Target
 	// paths is everywhere the target may land. a copy into a folder lands under each source's name
 	paths []string
 	// unresolved marks a target the guard cannot place: a relative path after a cd it cannot follow,
@@ -180,72 +196,76 @@ type write struct {
 // message stays the path the user typed), else the first resolved path that matches (such as the empty-var
 // world of a redirect target, which word does not show)
 func (w write) report(match func(string) bool) string {
-	if match(w.word) {
-		return w.word
+	if match(w.Word) {
+		return w.Word
 	}
 	for _, p := range w.paths {
 		if match(p) {
 			return p
 		}
 	}
-	return w.word
+	return w.Word
 }
 
 // written lists what every call writes, or the file a Write or Edit writes. fd duplicates and devices are not files
 func (h *hook) written() []write {
 	if f := h.str("file_path"); f != "" {
-		return []write{{target: target{word: f}, paths: []string{f}}}
+		return []write{{Target: shell.Target{Word: f}, paths: []string{f}}}
 	}
-	var out []write
+	if h.writes != nil {
+		return h.writes
+	}
+	out := []write{}
 	for _, c := range h.calls {
-		for _, t := range c.targets() {
-			if t.word == "" || strings.HasPrefix(t.word, "/dev/") || strings.HasPrefix(t.word, "&") {
+		for _, t := range c.Targets() {
+			if t.Word == "" || strings.HasPrefix(t.Word, "/dev/") || strings.HasPrefix(t.Word, "&") {
 				continue
 			}
-			w := write{target: t, fromCd: len(c.dirs()) == 0 && !absolute(t.word)}
+			w := write{Target: t, fromCd: len(c.Dirs()) == 0 && !absolute(t.Word)}
 			w.unresolved = w.fromCd
 			// the empty-var (cd-failed) world of a redirect target lands on its own paths, checked alongside word
-			if t.alt != "" {
-				w.paths = append(w.paths, h.paths(c, t.alt)...)
+			if t.Alt != "" {
+				w.paths = append(w.paths, h.paths(c, t.Alt)...)
 			}
-			for _, p := range h.paths(c, t.word) {
-				if len(t.into) == 0 || !(t.folder || isDir(p) || strings.HasSuffix(t.word, "/")) {
+			for _, p := range h.paths(c, t.Word) {
+				if len(t.Into) == 0 || !(t.Folder || workspace.IsDir(p) || strings.HasSuffix(t.Word, "/")) {
 					w.paths = append(w.paths, p)
 					continue
 				}
-				for _, s := range t.into {
+				for _, s := range t.Into {
 					for _, name := range h.sourceNames(c, s) {
 						w.paths = append(w.paths, filepath.Join(p, name))
 					}
 				}
 			}
 			w.unresolved = w.unresolved || len(w.paths) == 0
-			if w.unresolved && h.inScratchDir(c, t.word) {
+			if w.unresolved && h.inScratchDir(c, t.Word) {
 				w.unresolved = false
 			}
 			out = append(out, w)
 		}
 	}
+	h.writes = out
 	return out
 }
 
 // inScratchDir reports whether word's parent directory resolves to a path inside a .eric/scratch tree.
 // that tree is untracked, so a write there is safe even when the file name is built from a value the guard cannot see
-func (h *hook) inScratchDir(c call, word string) bool {
+func (h *hook) inScratchDir(c shell.Call, word string) bool {
+	// a bare file name sits in the directory the call runs in, known only when the guard followed every cd
 	i := strings.LastIndex(word, "/")
-	if i < 0 {
+	if i < 0 && len(c.Dirs()) == 0 {
 		return false
 	}
-	for _, p := range h.paths(c, word[:i+1]) {
-		if strings.Contains(filepath.Clean(p)+"/", "/.eric/scratch/") {
-			return true
-		}
+	parent := word[:i+1]
+	if i < 0 {
+		parent = "./"
 	}
-	return false
+	return slices.ContainsFunc(h.paths(c, parent), func(p string) bool { return workspace.InTree(p, ".eric/scratch") })
 }
 
 // sourceNames is the name each file a copy source names lands under: its own, or each match of a glob
-func (h *hook) sourceNames(c call, s string) []string {
+func (h *hook) sourceNames(c shell.Call, s string) []string {
 	s = strings.TrimRight(s, "/")
 	var out []string
 	if strings.ContainsAny(s, "*?[") {
@@ -257,109 +277,18 @@ func (h *hook) sourceNames(c call, s string) []string {
 		}
 	}
 	if len(out) == 0 {
-		out = []string{base(s)}
+		out = []string{shell.Base(s)}
 	}
 	return out
+}
+
+// shownBefore reports a marker already in the session's transcript, which means its note was shown
+func (h *hook) shownBefore(marker string) bool {
+	seen, err := os.ReadFile(h.transcript)
+	return err == nil && bytes.Contains(seen, []byte(marker))
 }
 
 // interpreterCalls is each call that runs python, node, ruby, or perl, as its command or behind a runner like uv run
-func (h *hook) interpreterCalls() []call {
-	return slices.DeleteFunc(slices.Clone(h.calls), func(c call) bool { return interpreter(c.tool()) == "" })
-}
-
-func isFile(p string) bool {
-	st, err := os.Stat(p)
-	return err == nil && st.Mode().IsRegular()
-}
-
-func exists(p string) bool {
-	_, err := os.Lstat(p)
-	return err == nil
-}
-
-func isDir(p string) bool {
-	st, err := os.Stat(p)
-	return err == nil && st.IsDir()
-}
-
-func isLink(p string) bool {
-	st, err := os.Lstat(p)
-	return err == nil && st.Mode()&os.ModeSymlink != 0
-}
-
-// realpath is the absolute path with every symlink resolved, or "" when that fails
-func realpath(p string) string {
-	abs, err := filepath.Abs(p)
-	if err != nil {
-		return ""
-	}
-	real, err := filepath.EvalSymlinks(abs)
-	if err != nil {
-		return ""
-	}
-	return real
-}
-
-// gitOut runs git in dir and returns its output without trailing newlines, or "" when it fails
-func gitOut(dir string, args ...string) string {
-	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimRight(string(out), "\n")
-}
-
-func gitOK(dir string, args ...string) bool {
-	return exec.Command("git", append([]string{"-C", dir}, args...)...).Run() == nil
-}
-
-// tracked reports whether f is an existing file that git tracks. where git ignores case, as on macOS,
-// the filesystem finds the file under any case, so git's match ignores case too
-func tracked(f string) bool {
-	if !isFile(f) {
-		return false
-	}
-	dir, name := filepath.Dir(f), filepath.Base(f)
-	return gitOK(dir, "ls-files", "--error-unmatch", "--", name) ||
-		(gitOut(dir, "config", "--get", "core.ignorecase") == "true" && gitOut(dir, "ls-files", "--", ":(icase)"+name) != "")
-}
-
-// binary reports a file git stores as binary, which the edit tool cannot change either
-func binary(f string) bool {
-	return lineMatch(textlessInGit, gitOut(filepath.Dir(f), "ls-files", "--eol", "--", filepath.Base(f)))
-}
-
-// editable reports a tracked text file, which only the edit tool should change, so the change shows as a diff
-func editable(f string) bool {
-	return tracked(f) && !binary(f)
-}
-
-// git's empty tree, a --source with no .gitattributes
-const emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-
-// hasGitAttr reports attr on f from .git/info/attributes alone (user-only), for the agent-verbatim and
-// agent-generated opt-outs. --source=<empty tree> and core.attributesFile=/dev/null exclude the working-tree
-// and committed .gitattributes and the global file, so an agent cannot set the opt-out by writing one
-func hasGitAttr(f, attr string) bool {
-	return f != "" && strings.HasSuffix(
-		gitOut(filepath.Dir(f), "-c", "core.attributesFile=/dev/null", "check-attr", "--source="+emptyTree, attr, "--", filepath.Base(f)),
-		": "+attr+": set")
-}
-
-var textlessInGit = regexp.MustCompile(`^i/-text`)
-
-// lineMatch reports a match on any line of s, as rg and grep search
-func lineMatch(re *regexp.Regexp, s string) bool {
-	return slices.ContainsFunc(strings.Split(s, "\n"), re.MatchString)
-}
-
-// lineSubmatches is every match of re's first group, line by line, as rg -o -r '$1' prints them
-func lineSubmatches(re *regexp.Regexp, s string) []string {
-	var out []string
-	for _, line := range strings.Split(s, "\n") {
-		for _, m := range re.FindAllStringSubmatch(line, -1) {
-			out = append(out, m[1])
-		}
-	}
-	return out
+func (h *hook) interpreterCalls() []shell.Call {
+	return slices.DeleteFunc(slices.Clone(h.calls), func(c shell.Call) bool { return shell.Interpreter(c.Program()) == "" })
 }

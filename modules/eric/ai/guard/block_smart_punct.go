@@ -1,18 +1,15 @@
 package main
 
 import (
+	"agent-guard/internal/workspace"
 	"encoding/json"
-	"slices"
 	"strings"
 )
 
-// en and em dash, curly quotes, and ellipsis
-var smartPunct = []rune{0x2013, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D, 0x2026}
-
-const smartPunctMsg = `smart punctuation (dash, curly quote, ellipsis) is blocked. use ASCII instead: "-", straight quotes, "...". ` +
-	`only if code must match or produce the exact character (e.g. normalizing scraped text), escape it: ` +
-	`\u{2019} in js, ts, rust, lua, swift; \N{RIGHT SINGLE QUOTATION MARK} or chr(0x2019) in python. ` +
-	`never in prose, comments, docs, or messages. a four-digit backslash-u escape arrives as the character and is blocked too.`
+const smartPunctMsg = `Smart punctuation (dash, curly quote, ellipsis) is blocked. Use ASCII instead: "-", straight quotes, "...". ` +
+	`Only if code must match or produce the exact character (e.g. normalizing scraped text), escape it: ` +
+	`\u{2019} in js, ts, rust, lua, swift, and \N{RIGHT SINGLE QUOTATION MARK} or chr(0x2019) in python. ` +
+	`Never in prose, comments, docs, or messages. A four-digit backslash-u escape arrives as the character and is blocked too.`
 
 // block newly introduced smart punctuation in written content, since AGENTS.md wants plain ASCII.
 // an edit only denies when it adds more smart chars than it removes, so edits that merely
@@ -30,7 +27,7 @@ func blockSmartPunct(h *hook) decision {
 		return decision{}
 	}
 	// a file marked agent-verbatim keeps its bytes (a scraped-text fixture), so neither normalize nor deny
-	if f := h.str("file_path"); hasGitAttr(f, "agent-verbatim") {
+	if f := h.str("file_path"); workspace.HasGitAttr(f, "agent-verbatim") {
 		return decision{}
 	}
 	if updated := h.normalizeWrittenPunct(); updated != nil {
@@ -39,13 +36,17 @@ func blockSmartPunct(h *hook) decision {
 	return deny(smartPunctMsg)
 }
 
-// smartAscii maps the smart punctuation characters to ASCII; every dash becomes a single -
-var smartAscii = strings.NewReplacer(
-	"\U00002013", "-", "\U00002014", "-",
-	"\U00002018", "'", "\U00002019", "'",
-	"\U0000201C", `"`, "\U0000201D", `"`,
-	"\U00002026", "...",
-)
+// asciiFor is the ASCII each smart punctuation character becomes: en and em dash, curly quotes, and ellipsis
+var asciiFor = map[rune]string{0x2013: "-", 0x2014: "-", 0x2018: "'", 0x2019: "'", 0x201C: `"`, 0x201D: `"`, 0x2026: "..."}
+
+// smartAscii replaces each smart punctuation character with its ASCII
+var smartAscii = strings.NewReplacer(func() []string {
+	var pairs []string
+	for r, a := range asciiFor {
+		pairs = append(pairs, string(r), a)
+	}
+	return pairs
+}()...)
 
 // normalizeWrittenPunct is the tool-input fields a Write or Edit should carry with smart punctuation
 // normalized to ASCII: a Write's content, an Edit's new_string, or each new_string of an edits list
@@ -93,7 +94,7 @@ func (h *hook) normalizeWrittenPunct() map[string]json.RawMessage {
 func smartCount(s string) int {
 	n := 0
 	for _, r := range s {
-		if slices.Contains(smartPunct, r) {
+		if _, ok := asciiFor[r]; ok {
 			n++
 		}
 	}

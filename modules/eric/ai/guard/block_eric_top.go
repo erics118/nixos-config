@@ -14,18 +14,19 @@ var ericEntries = []string{"scratch", "worktrees", "notes", "handoffs", "plans",
 // ericStray is the entry a write to p makes directly under a .eric folder, when nothing allows it.
 // the AGENTS.md beside that .eric folder can allow more by naming .eric/<entry>
 func ericStray(p string) string {
-	// the innermost .eric folder, so one inside a worktree under another .eric is checked too
+	// the innermost .eric folder, so one inside a worktree under another .eric is checked too.
+	// names match in any case, since macOS ignores case
 	p = filepath.Clean(p)
-	i := strings.LastIndex(p, "/.eric/")
+	i := strings.LastIndex(strings.ToLower(p), "/.eric/")
 	if i < 0 {
 		return ""
 	}
 	root, rest := p[:i], p[i+len("/.eric/"):]
 	entry, _, _ := strings.Cut(rest, "/")
-	if slices.Contains(ericEntries, entry) {
+	if slices.Contains(ericEntries, strings.ToLower(entry)) {
 		return ""
 	}
-	named := regexp.MustCompile(`\.eric/` + regexp.QuoteMeta(entry) + `([^\w.-]|$)`)
+	named := regexp.MustCompile(`(?i)\.eric/` + regexp.QuoteMeta(entry) + `([^\w.-]|$)`)
 	if doc, err := os.ReadFile(filepath.Join(root, "AGENTS.md")); err == nil && named.Match(doc) {
 		return ""
 	}

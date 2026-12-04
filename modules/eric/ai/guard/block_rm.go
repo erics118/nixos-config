@@ -1,6 +1,7 @@
 package main
 
 import (
+	"agent-guard/internal/shell"
 	"slices"
 	"strings"
 )
@@ -14,15 +15,15 @@ func blockRm(h *hook) decision {
 }
 
 // deletes reports rm, unlink, a find with -delete, or an rsync that deletes files at either end
-func deletes(c call) bool {
-	switch c.tool() {
+func deletes(c shell.Call) bool {
+	switch c.Program() {
 	case "rm", "unlink":
 		return true
 	case "find":
-		return slices.Contains(c.args(), "-delete")
+		return slices.Contains(c.Args(), "-delete")
 	case "rsync":
-		return slices.ContainsFunc(c.parsed().opts, func(o opt) bool {
-			return o.name == "--del" || strings.HasPrefix(o.name, "--delete") || o.name == "--remove-source-files"
+		return slices.ContainsFunc(c.Parsed().Opts, func(o shell.Opt) bool {
+			return o.Name == "--del" || strings.HasPrefix(o.Name, "--delete") || o.Name == "--remove-source-files"
 		})
 	}
 	return false
