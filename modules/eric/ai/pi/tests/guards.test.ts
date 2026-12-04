@@ -106,7 +106,7 @@ test("checks file tools under their Claude Code names", async () => {
     { cwd: repo, hasUI: false },
   )) as { block: boolean; reason: string };
   assert.equal(result.block, true);
-  assert.match(result.reason, /smart punctuation/);
+  assert.match(result.reason, /smart punctuation/i);
 });
 
 test("fails closed when agent-guard is missing", async () => {
