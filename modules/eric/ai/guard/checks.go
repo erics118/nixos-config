@@ -57,6 +57,7 @@ var preChecks = []preCheck{
 	{meta{"block-agent-worktree", []string{"Agent"}}, blockAgentWorktree},
 	{meta{"warn-pipe-head-tail", shellTools}, warnPipeHeadTail},
 	{meta{"block-write-tracked", []string{"Write"}}, blockWriteTracked},
+	{meta{"block-browser-url", []string{"mcp__claude-in-chrome__navigate", "mcp__claude-in-chrome__browser_batch"}}, blockBrowserURL},
 }
 
 var postChecks = []postCheck{

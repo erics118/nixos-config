@@ -536,6 +536,20 @@ var cases = map[string][]group{
 		{tool: "Agent", want: "deny", reason: "new-worktree.sh", inputs: []map[string]any{{"prompt": "x", "isolation": "worktree"}}},
 		{tool: "Agent", want: "allow", inputs: []map[string]any{{"prompt": "x"}, {"prompt": "x", "isolation": "remote"}}},
 	},
+	"block-browser-url": {
+		{tool: "mcp__claude-in-chrome__navigate", want: "deny", reason: "mail, calendar, or documents", inputs: []map[string]any{
+			{"url": "https://mail.google.com/mail/u/0/"}, {"url": "calendar.google.com"}, {"url": "https://DRIVE.google.com/x"},
+			{"url": "http://docs.google.com/document/d/1"}, {"url": "docs.google.com:443/x"},
+			// a trailing dot names the same host, and gmail.com redirects to mail.google.com
+			{"url": "https://mail.google.com./mail"}, {"url": "https://gmail.com"}, {"url": "www.gmail.com"}}},
+		// a navigate inside a batch is checked too
+		{tool: "mcp__claude-in-chrome__browser_batch", want: "deny", inputs: []map[string]any{{"actions": []any{
+			map[string]any{"name": "computer", "input": map[string]any{"action": "screenshot"}},
+			map[string]any{"name": "navigate", "input": map[string]any{"url": "https://docs.google.com/x"}}}}}},
+		{tool: "mcp__claude-in-chrome__navigate", want: "allow", inputs: []map[string]any{
+			{"url": "https://www.google.com/search?q=docs.google.com"}, {"url": "https://github.com"}, {"url": "back"},
+			{"url": "https://maps.google.com"}, {"url": "https://example.com/mail.google.com"}}},
+	},
 	"block-agent-commit": {
 		{want: "deny", cmds: []string{"git status --short\ngit commit -m x", "direnv exec . git commit -m x", `bash -c "git commit -m x"`,
 			"git -c 'alias.c=commit -m x' c", "git -calias.c=commit c", "bash -c 'echo \"a\nb\"\ngit commit -m x'", "git pull",

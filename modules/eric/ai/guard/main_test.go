@@ -14,8 +14,10 @@ func decide(t *testing.T, harness string, checks ...string) string {
 	return runPreHook(t, harness, map[string]any{"tool_input": map[string]any{"command": "ls"}}, checks...).kind
 }
 
-// knownTools is every tool name a harness sends that some check reads, sorted. claude sends Agent for a subagent
-var knownTools = []string{"Agent", "Bash", "Edit", "Monitor", "Read", "Write"}
+// knownTools is every tool name a harness sends that some check reads, sorted: claude sends Agent for a
+// subagent, and the Claude in Chrome tools by their MCP names
+var knownTools = []string{"Agent", "Bash", "Edit", "Monitor", "Read", "Write", "mcp__claude-in-chrome__browser_batch",
+	"mcp__claude-in-chrome__navigate"}
 
 func TestPanickingCheckDenies(t *testing.T) {
 	saved := preChecks

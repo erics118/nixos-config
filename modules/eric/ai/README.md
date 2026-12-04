@@ -48,6 +48,8 @@ Before a file read or edit: `deny-symlink-path` (use the real path, not a manage
 
 After an edit: `treefmt-on-edit` (formats the file), `warn-comment-block` (flags comment blocks of four or more lines).
 
+Before a Claude in Chrome navigation: `block-browser-url` (no `navigate`, alone or inside `browser_batch`, to the hosts in `blockedHosts` in `guard/block_browser_url.go`: Gmail, Calendar, Drive, and Docs). A page reached by a click or by script is not seen.
+
 ## pi
 
 Extensions in `pi/extensions/` are linked per file into `~/.pi/agent/extensions` by `ai.nix`, so a new extension needs `just switch`. `guards.ts` runs no `Notification` or `SessionStart` hooks, so `tmux-agent-resume.ts` runs that hook itself. `pi/lib/` holds helpers for extensions, since pi loads every `.ts` in `extensions/` as an extension. `mcp.json` starts the `context7-mcp` and `cornell-confluence-mcp` wrappers from `ai.nix`, plus `railway mcp`.
