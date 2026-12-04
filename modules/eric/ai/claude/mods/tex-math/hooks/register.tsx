@@ -19,6 +19,10 @@ const HEADING = /^#{1,6}\s+/;
 const QUOTE = /^>\s?/;
 // how long a failed helper keeps formulas as plain text before another try
 const RETRY_MS = 60_000;
+// how many drawn formulas the session keeps in memory
+const MAX_CACHED = 5_000;
+// how long a read of the theme's text color is reused
+const COLOR_MS = 5_000;
 
 // the reply cut at its code fences, each other piece with its formulas
 const chunks = (text: string) => {
@@ -37,6 +41,8 @@ const chunks = (text: string) => {
 
 export const register: Register = (on) => {
   let failedAt = -Infinity;
+  let color: Promise<string> = Promise.resolve(DARK_FG);
+  let colorAt = -Infinity;
   const cache = new Map<string, Promise<Rendered | null>>();
 
   on("ui.render", { component: "AssistantMessage" }, async ($, e, next) => {
@@ -48,7 +54,11 @@ export const register: Register = (on) => {
     const { Box, Text, Markdown, Image } = $.ui.resolve(e);
 
     const home = (await $.env.get("HOME")) ?? "/tmp";
-    const fg = await textColor($, home);
+    if (Date.now() - colorAt > COLOR_MS) {
+      color = textColor($, home);
+      colorAt = Date.now();
+    }
+    const fg = await color;
     const columns = Math.max(1, Math.min((e.viewport?.columns ?? 80) - 4, 255));
     const mode = (s: Span) => (s.display ? "display" : "inline");
     const key = (s: Span) => `${fg}:${columns}:${mode(s)}:${s.tex}`;
@@ -80,6 +90,8 @@ export const register: Register = (on) => {
         });
         // awaited later, so a rejection here is not unhandled
         p.catch(() => {});
+        // a Map iterates oldest first, so this drops the least recently added
+        if (cache.size >= MAX_CACHED) cache.delete(cache.keys().next().value!);
         cache.set(key(s), p);
         return p;
       });
@@ -102,11 +114,12 @@ export const register: Register = (on) => {
         retry.set(key(s), s);
       }
     }
+    // an abort of this render rejects the retry too, which leaves those formulas as text
     if (retry.size) {
       const batch = [...retry.values()];
       const results = draw(batch);
       for (const [i, s] of batch.entries())
-        drawn.set(key(s), await results[i]!);
+        drawn.set(key(s), await results[i]!.catch(() => null));
     }
 
     // a file source keeps the pictures out of the tree's 2 MiB of image bytes

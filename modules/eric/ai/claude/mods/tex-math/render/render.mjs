@@ -3,9 +3,19 @@
 // writes one {file, columns, rows} or {error} per item as a json array on stdout
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { createRequire } from "node:module";
 import { text } from "node:stream/consumers";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
@@ -20,6 +30,9 @@ const MAX_CELLS = 255;
 const MAX_TEX = 20_000;
 // clear space around the ink, in em
 const PAD = 0.04;
+// a picture unused this long is deleted, checked at most once a day
+const KEEP_MS = 30 * 86_400_000;
+const PRUNE_EVERY_MS = 86_400_000;
 // inline math that stacks one thing over another gets two full-size rows
 const STACKED =
   /\\([dt]?frac|binom|over|atop|choose|substack|stackrel|overset|underset|begin)\b|\\(sum|prod|coprod|int|iint|iiint|oint|bigcup|bigcap|lim)\b\s*[_^]/;
@@ -33,8 +46,14 @@ path[data-c], use[data-c] { stroke-width: 3; }
 
 const input = JSON.parse(await text(process.stdin));
 const macros = await readFile(input.macros, "utf8");
-// the helper's own path names its build, so a new build draws everything again
-const version = hash(`${import.meta.url}:${macros}`);
+// a change to this script, the macros, or mathjax draws everything again
+const version = hash(
+  JSON.stringify([
+    await readFile(fileURLToPath(import.meta.url), "utf8"),
+    macros,
+    require("mathjax/package.json").version,
+  ]),
+);
 await mkdir(input.cache, { recursive: true });
 
 let mathjax;
@@ -52,19 +71,62 @@ for (const item of input.items) {
   );
 }
 process.stdout.write(JSON.stringify(results));
+await prune().catch(() => {});
 
 async function draw({ tex, mode }) {
   if (tex.length > MAX_TEX) throw new Error("formula too long");
-  const key = hash(
-    JSON.stringify([version, input.fg, input.columns, mode, tex]),
-  );
-  const file = `${input.cache}/${key}.png`;
+  // the full-size picture serves every pane at least its width, so its key has no width
+  const full = path([mode, tex]);
+  const fit = path([mode, tex, input.columns]);
+  const hit = await lookup(full);
+  if (hit && hit.columns <= input.columns) return hit;
+  if (hit) {
+    const fitted = await lookup(fit);
+    if (fitted) return fitted;
+  }
+
+  const shape = await measure(tex, mode);
+  const drawn = hit ?? (await picture(shape, mode, tex, MAX_CELLS, full));
+  if (drawn.columns <= input.columns) return drawn;
+  return picture(shape, mode, tex, input.columns, fit);
+}
+
+function path(parts) {
+  return `${input.cache}/${hash(JSON.stringify([version, input.fg, ...parts]))}.png`;
+}
+
+// a hit's files are touched, so the prune keeps what is still in use
+async function lookup(file) {
   const meta = await readFile(`${file}.json`, "utf8").then(
     JSON.parse,
     () => null,
   );
-  if (meta) return { file, ...meta };
+  if (!meta) return null;
+  const now = new Date();
+  await Promise.all(
+    [file, `${file}.json`].map((f) => utimes(f, now, now).catch(() => {})),
+  );
+  return { file, ...meta };
+}
 
+async function prune() {
+  const stamp = `${input.cache}/.pruned`;
+  const last = await stat(stamp).then(
+    (s) => s.mtimeMs,
+    () => 0,
+  );
+  if (Date.now() - last < PRUNE_EVERY_MS) return;
+  await writeFile(stamp, "");
+  for (const name of await readdir(input.cache)) {
+    if (name.startsWith(".")) continue;
+    const f = `${input.cache}/${name}`;
+    const s = await stat(f).catch(() => null);
+    if (s && Date.now() - s.mtimeMs > KEEP_MS) await rm(f, { force: true });
+  }
+}
+
+// the formula's svg body and its box, ink included, in em
+async function measure(tex, mode) {
   const svg = await typeset(normalize(tex), mode === "display");
   // glyphs mathjax's font lacks come out as text in some other font, which resvg would guess at
   if (/<text\b/.test(svg)) throw new Error("glyph outside the math font");
@@ -81,12 +143,17 @@ async function draw({ tex, mode }) {
   const top = Math.min(y0, ink.y) / 1000 - PAD;
   const width = Math.max(x0 + w0, ink.x + ink.w) / 1000 + PAD - left;
   const height = Math.max(y0 + h0, ink.y + ink.h) / 1000 + PAD - top;
+  return { body, left, top, width, height };
+}
 
+// the picture at most `maxColumns` wide, shrunk to fit, written to `file`
+async function picture(shape, mode, tex, maxColumns, file) {
+  const { body, left, top, width, height } = shape;
   const row = 1 / EM_PER_ROW;
   const col = row / 2;
   let scale = Math.min(
     1,
-    (input.columns * col) / width,
+    (maxColumns * col) / width,
     (MAX_CELLS * row) / height,
   );
   // inline math shrinks to one row unless it stacks or would drop below about 70% size
@@ -153,7 +220,6 @@ async function start() {
       load: [
         "input/tex",
         "output/svg",
-        "[tex]/physics",
         "[tex]/amscd",
         "[tex]/mathtools",
         "[tex]/cancel",
@@ -162,7 +228,7 @@ async function start() {
     tex: {
       // without noundefined, an unknown macro fails instead of drawing its name in red
       packages: {
-        "[+]": ["physics", "amscd", "mathtools", "cancel"],
+        "[+]": ["amscd", "mathtools", "cancel"],
         "[-]": ["noundefined"],
       },
       maxBuffer: MAX_TEX,
