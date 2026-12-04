@@ -484,17 +484,17 @@
         "vpn-confinement": "vpn-confinement"
       },
       "locked": {
-        "lastModified": 1792766812,
-        "narHash": "sha256-OuEYlD5NHzdWnc67PRxUa55EO0vPvI8mk13gpYNjFUk=",
+        "lastModified": 1795394792,
+        "narHash": "sha256-W9hoQD+/f7ejxXkgmMm1gRimvsZGSz6nrv1OZK+Watk=",
         "owner": "kiriwalawren",
         "repo": "nixflix",
-        "rev": "8821bafa68ce77d445545cda4a58d0e1753b16dc",
+        "rev": "922f6dfcc65658f8cdf49d75ed57b51d5b73f290",
         "type": "github"
       },
       "original": {
         "owner": "kiriwalawren",
         "repo": "nixflix",
-        "rev": "8821bafa68ce77d445545cda4a58d0e1753b16dc",
+        "rev": "922f6dfcc65658f8cdf49d75ed57b51d5b73f290",
         "type": "github"
       }
     },
@@ -515,11 +515,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796100398,
-        "narHash": "sha256-8lJXhGr5HpsTscrGkkD1xGR1JDu/4WXj3HCZgFpreVM=",
+        "lastModified": 1796355251,
+        "narHash": "sha256-dQfc3lO+fjuUqAnQdEWd7OgT6xOa47T2BiQ/5CeMKvk=",
         "ref": "refs/heads/main",
-        "rev": "b5c6ccfb304c8424de7346183892d4782a3d1b08",
-        "revCount": 91,
+        "rev": "d89f2009ea6f0f60aa99942ccb3415b3568c43ed",
+        "revCount": 92,
         "type": "git",
         "url": "ssh://git@github.com/erics118/nixos-config-private.git"
       },
@@ -859,11 +859,11 @@
     },
     "vpn-confinement": {
       "locked": {
-        "lastModified": 1791310298,
-        "narHash": "sha256-SpqEEuyrkzTqjIHwHrZE+Rs6ez2tzIeYkSY67zp6fcQ=",
+        "lastModified": 1794523109,
+        "narHash": "sha256-AwEm7+NWkEgyZsKLlR3a0qU/V0uIirwCuxSLpmAiufA=",
         "owner": "Maroka-chan",
         "repo": "VPN-Confinement",
-        "rev": "cc37bcf5000e237709e725a9cda010a5cbce3111",
+        "rev": "eeab5446fdbba273905da915805db665524abda6",
         "type": "github"
       },
       "original": {
