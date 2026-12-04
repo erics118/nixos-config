@@ -32,6 +32,8 @@
           # nix
           ".direnv/"
           ".devenv/"
+          # latex: latexmk aux_dir and latexindent cruft dir
+          ".latex-aux/"
           # misc
           ".cache/"
           ".eric/"

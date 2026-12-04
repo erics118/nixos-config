@@ -1,0 +1,5 @@
+# user-level latexmk config, read before a project's own .latexmkrc, which overrides it
+# hidden per-document folder for aux files, kept out of finder
+$aux_dir = '.latex-aux';
+# build a pdf with pdflatex when no output flag is given, instead of a dvi
+$pdf_mode = 1;
