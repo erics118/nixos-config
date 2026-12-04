@@ -157,17 +157,14 @@
         ],
         "nixpkgs": [
           "nixpkgs"
-        ],
-        "treefmt-nix": [
-          "treefmt-nix"
         ]
       },
       "locked": {
-        "lastModified": 1795923086,
-        "narHash": "sha256-pRH23Sxp+OZodhQl+PlEZtxw/Tii0Ht4O2ElLkvMeMo=",
+        "lastModified": 1796354696,
+        "narHash": "sha256-n43Im29BHDTepyaNI2sAxuR59rPCNY4Zl1cqUqamjsk=",
         "owner": "erics118",
         "repo": "direnv-instant",
-        "rev": "7b3198a4691e459e3ab68799921b07bbd187ae4f",
+        "rev": "1d79815cffdc59bd58d927002368bc0094fd5c21",
         "type": "github"
       },
       "original": {

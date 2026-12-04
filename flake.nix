@@ -34,7 +34,6 @@
       url = "github:erics118/direnv-instant/eric";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-parts.follows = "flake-parts";
-      inputs.treefmt-nix.follows = "treefmt-nix";
     };
 
     darwin = {
