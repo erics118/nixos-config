@@ -102,7 +102,7 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Agent|Bash|Monitor|Read|Write|Edit",
+        "matcher": "Agent|Bash|Monitor|Read|Write|Edit|mcp__claude-in-chrome__navigate|mcp__claude-in-chrome__browser_batch",
         "hooks": [
           {
             "type": "command",
