@@ -1,7 +1,7 @@
 approvals_reviewer = "user"
 approval_policy = "on-request"
-model = "gpt-5.6-sol"
-model_reasoning_effort = "high"
+model = "gpt-6.2-sol"
+model_reasoning_effort = "low"
 notify = [
   "/Users/eric/.codex/computer-use/Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient",
   "turn-ended",
@@ -97,6 +97,7 @@ command = "railway"
 [notice.model_migrations]
 "gpt-5.2-codex" = "gpt-5.4"
 "gpt-5.4" = "gpt-5.5"
+"gpt-5.6-sol" = "gpt-6.2-sol"
 
 [plugins."documents@openai-primary-runtime"]
 enabled = true
@@ -410,3 +411,18 @@ trusted_hash = "sha256:3da181f6a6d78fa2e4446bb51881bea0b4d69562eb909961fa616df84
 
 [hooks.state."/Users/eric/.codex/hooks.json:session_start:2:0"]
 trusted_hash = "sha256:c6d1b7e1e7e8532f6527115f02884e91386d9e8c31a2a14de4f25bb27f6938ec"
+
+[hooks.state."/home/eric/.codex/hooks.json:pre_tool_use:0:0"]
+trusted_hash = "sha256:8ee918af95324ef16e6169a27a021dc54e8824ae10a9e52f3ce9f673d8e2e979"
+
+[hooks.state."/home/eric/.codex/hooks.json:session_start:0:0"]
+trusted_hash = "sha256:fdcc0e8ab137e94aed9979e34df6b07780dced7150df9eba5c3bccd3855152e7"
+
+[hooks.state."/home/eric/.codex/hooks.json:session_start:1:0"]
+trusted_hash = "sha256:3da181f6a6d78fa2e4446bb51881bea0b4d69562eb909961fa616df84970d643"
+
+[hooks.state."/home/eric/.codex/hooks.json:session_start:2:0"]
+trusted_hash = "sha256:c6d1b7e1e7e8532f6527115f02884e91386d9e8c31a2a14de4f25bb27f6938ec"
+
+[hooks.state."/home/eric/.codex/hooks.json:stop:0:0"]
+trusted_hash = "sha256:f27a4fda937303a82b584fd3a3acbbb561b32c64d5a09ea51ffe7177fd640ee0"
