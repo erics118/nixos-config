@@ -7,9 +7,9 @@ set -euo pipefail
 ctx=2 layout=()
 while getopts C:l o; do
   case $o in
-    C) ctx=$OPTARG ;;
-    l) layout=(-l) ;;
-    *) exit 2 ;;
+  C) ctx=$OPTARG ;;
+  l) layout=(-l) ;;
+  *) exit 2 ;;
   esac
 done
 shift $((OPTIND - 1))
