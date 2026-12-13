@@ -16,6 +16,8 @@ The work log is the Confluence page "Eric's Work Logs 2026-27" (page id 75887433
    - `.eric/` in those repos: notes, plans, designs, approach files, and uncommitted work.
    - Past Claude, Codex, and pi sessions started under `~/dev/cornell/club/cev/` (paths in the `recall` skill). Read every user message and the final answers of each session in the window yourself, including long sessions. A subagent's summary of a session is a lead, not a source.
 
+   Leave out picopb (`~/dev/picopb`, `~/dev/picopb-a`): it is not an official CEV project.
+
    Done when every session and commit in the window is either in the entry or named as left out, with the reason (not CEV work, for example).
 
 3. Draft each entry in the page's format: a two-column table headed with the date, rows **Goals**, **Status**, **Challenges**, lowercase and terse, each Status and Challenges item its own `<p>` in the cell. Match a real entry on the page, not this description. Read it with `convert_to_markdown: false`, since the markdown view joins the `<p>` items with two spaces.

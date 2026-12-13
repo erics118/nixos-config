@@ -102,7 +102,6 @@ func TestHas(t *testing.T) {
 		{ghLike, "gh pr checkout 1 -f", []string{"--force"}, Yes},
 		{ghLike, "gh -R o/r pr checkout -f 1", []string{"-f"}, Yes},
 		{ghLike, "gh pr checkout -b x 1", []string{"--force"}, No},
-		// a cluster: -a is a flag, -t a flag
 		{ghLike, "gh auth status -at", []string{"--show-token"}, Yes},
 		// -h is --hostname under auth status, so it takes t as its value
 		{ghLike, "gh auth status -ht", []string{"--show-token"}, No},
@@ -115,12 +114,10 @@ func TestHas(t *testing.T) {
 		// --into-nam could be --into-name and take --abort as its value
 		{gitLike, "git merge --into-nam --abort", []string{"--abort"}, Maybe},
 		{gitLike, "git merge --abor", []string{"--abort"}, Maybe},
-		// -m takes --abort as its value
 		{gitLike, "git merge -m --abort feature", []string{"--abort"}, No},
 		{gitLike, "git merge --abort", []string{"--abort"}, Yes},
 		// an attached-only option does not take the next word
 		{gitLike, "git merge -S --abort", []string{"--abort"}, Yes},
-		// -- ends the options
 		{gitLike, "git reset -- --hard", []string{"--hard"}, No},
 		// a global option is not the subcommand's option of the same name: git -C is not commit -C
 		{gitLike, "git -C dir commit -m x", []string{"-C"}, No},
@@ -161,10 +158,14 @@ func TestValueAndOperands(t *testing.T) {
 	if v, _ := r.Value("-m"); v != "a=b" {
 		t.Errorf("attached value %q", v)
 	}
-	// env stops at its first operand, so git's options are operands
 	r = Resolve(envLike, words("env -i -u X git push -f"))
 	if !slices.Equal(r.Operands, []string{"git", "push", "-f"}) || r.End != 4 {
 		t.Errorf("env operands %v end %d", r.Operands, r.End)
+	}
+	// Values is every value of the options named, in order, as sed runs each -e
+	r = Resolve(gitLike, words("git commit -m a --message=b -a -mc"))
+	if v := r.Values("-m", "--message"); !slices.Equal(v, []string{"a", "b", "c"}) {
+		t.Errorf("values %v", v)
 	}
 }
 
@@ -181,7 +182,6 @@ func TestGreedy(t *testing.T) {
 		{"uv run rm f", 2, 2},
 		// the last letter of an unknown cluster may take the next word, as -Xe x
 		{"uv run -Xe echo rm f", 3, 4},
-		// -- ends the options, so the command starts after it
 		{"uv run -- rm f", 3, 3},
 		{"uv run --with x -- rm f", 5, 5},
 	} {
@@ -211,5 +211,78 @@ func TestHelp(t *testing.T) {
 		if got := Resolve(ghLike, words(tc.argv)).Help(); got != tc.want {
 			t.Errorf("%q Help %v, want %v", tc.argv, got, tc.want)
 		}
+	}
+}
+
+func TestPartial(t *testing.T) {
+	p := &Spec{Name: "x", Partial: true, Interspersed: true, Options: Opts("-e:1 --file:1")}
+	r := Resolve(p, words("x -r a"))
+	if r.Has("-r") != Yes || !slices.Equal(r.Operands, []string{"a"}) {
+		t.Errorf("-r a: has %v operands %v", r.Has("-r"), r.Operands)
+	}
+	r = Resolve(p, words("x -rie s f"))
+	if v, m := r.Value("-e"); r.Has("-r") != Yes || r.Has("-i") != Yes || v != "s" || m != Yes || !slices.Equal(r.Operands, []string{"f"}) {
+		t.Errorf("-rie s f: -r %v -i %v -e %q %v operands %v", r.Has("-r"), r.Has("-i"), v, m, r.Operands)
+	}
+	r = Resolve(p, words("x --verbose a"))
+	if r.Has("--verbose") != Yes || !slices.Equal(r.Operands, []string{"a"}) || len(r.Unknown()) > 0 {
+		t.Errorf("--verbose a: has %v operands %v unknown %v", r.Has("--verbose"), r.Operands, r.Unknown())
+	}
+	if v, m := Resolve(p, words("x --level=3 a")).Value("--level"); v != "3" || m != Yes {
+		t.Errorf("--level=3: %q %v", v, m)
+	}
+	if got := Resolve(p, words("x --recur a")).Has("--recursive"); got != No {
+		t.Errorf("--recur without Abbrev: %v", got)
+	}
+	abbrev := &Spec{Name: "x", Partial: true, Interspersed: true, Abbrev: true}
+	if got := Resolve(abbrev, words("x --recur a")).Has("--recursive"); got != Maybe {
+		t.Errorf("--recur with Abbrev: %v", got)
+	}
+	// a prefix is never expanded: --partial is rsync's own flag and also starts --partial-dir, and
+	// getopt_long takes the exact flag, so the next word must stay an option or operand
+	rsync := &Spec{Name: "rsync", Partial: true, Interspersed: true, Abbrev: true, Options: Opts("--partial-dir:1 --target-directory:1")}
+	r = Resolve(rsync, words("rsync --partial --delete src/ dst/"))
+	if r.Has("--delete") != Yes || r.Has("--partial-dir") != Maybe || !slices.Equal(r.Operands, []string{"src/", "dst/"}) {
+		t.Errorf("--partial --delete: --delete %v, --partial-dir %v, operands %v", r.Has("--delete"), r.Has("--partial-dir"), r.Operands)
+	}
+	// an abbreviated value option answers maybe with no value, so a caller reading the value must fail closed
+	if v, m := Resolve(rsync, words("rsync --target t a b")).Value("--target-directory"); v != "" || m != Maybe {
+		t.Errorf("--target t: %q %v", v, m)
+	}
+}
+
+func TestPartialGreedy(t *testing.T) {
+	w := &Spec{Name: "w", Partial: true}
+	for _, tc := range []struct {
+		argv          string
+		plain, greedy []string
+	}{
+		{"w --frob v cmd", []string{"v", "cmd"}, []string{"cmd"}},
+		{"w -ab v cmd", []string{"v", "cmd"}, []string{"cmd"}},
+		{"w -a cmd", []string{"cmd"}, nil},
+	} {
+		if got := Resolve(w, words(tc.argv)).Operands; !slices.Equal(got, tc.plain) {
+			t.Errorf("%q: operands %v, want %v", tc.argv, got, tc.plain)
+		}
+		if got := ResolveGreedy(w, words(tc.argv)).Operands; !slices.Equal(got, tc.greedy) {
+			t.Errorf("%q greedy: operands %v, want %v", tc.argv, got, tc.greedy)
+		}
+	}
+}
+
+func TestPlusAndEnv(t *testing.T) {
+	bash := &Spec{Name: "bash", Partial: true, Plus: true, Options: Opts("-o:1 +o:1")}
+	r := Resolve(bash, words("bash +x -o pipefail s.sh a"))
+	if v, m := r.Value("-o"); r.Has("+x") != Yes || v != "pipefail" || m != Yes || !slices.Equal(r.Operands, []string{"s.sh", "a"}) || r.End != 4 {
+		t.Errorf("bash: +x %v -o %q %v operands %v end %d", r.Has("+x"), v, m, r.Operands, r.End)
+	}
+	// +s turns -s off, so it is not -s
+	if got := Resolve(bash, words("bash +s s.sh")).Has("-s"); got != No {
+		t.Errorf("bash +s: -s %v", got)
+	}
+	env := &Spec{Name: "env", Partial: true, Env: true, Options: Opts("-C:1")}
+	r = Resolve(env, words("env -C /t A=1 B=2 rg x"))
+	if v, m := r.Value("-C"); v != "/t" || m != Yes || !slices.Equal(r.Operands, []string{"rg", "x"}) || r.End != 5 {
+		t.Errorf("env: -C %q %v operands %v end %d", v, m, r.Operands, r.End)
 	}
 }

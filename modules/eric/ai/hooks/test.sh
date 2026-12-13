@@ -16,11 +16,7 @@ PATH=$repo/guard-bin:$PATH
 tested=()
 skipped=()
 
-json() {
-  jq -cn --arg cwd "$1" --arg command "$2" '{cwd:$cwd,tool_input:{command:$command}}'
-}
-
-expect_allow() {
+expect_quiet() {
   local name=$1 script=$2 input=$3 output
   tested+=("$script")
   output=$(cd "$repo" && printf '%s' "$input" | "$hooks/$script")
@@ -33,40 +29,73 @@ expect_allow() {
 
 # agent-guard runs the checks, whose cases are the go tests in guard/.
 # that a missing agent-guard blocks is ai/consistency.sh's, since the hook commands do it
-json "$repo" 'rm f' | agent-guard pre claude block-rm | jq -e '.hookSpecificOutput.permissionDecision == "deny"' >/dev/null || {
+jq -cn --arg cwd "$repo" '{cwd:$cwd,tool_input:{command:"rm f"}}' | agent-guard pre claude block-rm | jq -e '.hookSpecificOutput.permissionDecision == "deny"' >/dev/null || {
   printf 'FAIL agent-guard did not run a check\n'
   exit 1
 }
 printf 'ok guard runs a check\n'
 
 # a stub tmux names a plain file as the pane's tty, so the test never rings a real bell
+# it shows the pane in window @1, lists $TMUX_CLIENTS as the clients, and logs each set to tmux-set
 mkdir "$repo/tmux-bin"
-printf '#!/bin/sh\ncase "$*" in *pane_tty*) echo "%s/pane-tty" ;; esac\n' "$repo" >"$repo/tmux-bin/tmux"
+cat >"$repo/tmux-bin/tmux" <<EOF
+#!/bin/sh
+case "\$1" in
+list-clients) printf '%s\n' "\$TMUX_CLIENTS" ;;
+set) echo "\$*" >>"$repo/tmux-set" ;;
+display)
+  case "\$*" in
+  *pane_tty*) echo "$repo/pane-tty" ;;
+  *window_id*) echo @1 ;;
+  esac
+  ;;
+esac
+EOF
 chmod +x "$repo/tmux-bin/tmux"
 : >"$repo/pane-tty"
-TMUX_PANE='' expect_allow tmux-bell-outside-tmux tmux-bell.sh '{}'
+TMUX_PANE='' expect_quiet tmux-bell-outside-tmux tmux-bell.sh '{}'
 [ ! -s "$repo/pane-tty" ] || {
   printf 'FAIL tmux-bell rang outside tmux\n'
   exit 1
 }
-PATH=$repo/tmux-bin:$PATH TMUX_PANE=%1 expect_allow tmux-bell tmux-bell.sh '{}'
+TMUX_CLIENTS=$'attached @1\nattached,focused @2' PATH=$repo/tmux-bin:$PATH TMUX_PANE=%1 expect_quiet tmux-bell tmux-bell.sh '{}'
 [ "$(cat "$repo/pane-tty")" = $'\a' ] || {
   printf 'FAIL tmux-bell did not ring the pane tty\n'
+  exit 1
+}
+grep -qx 'set -w -t %1 @bell 1' "$repo/tmux-set" || {
+  printf 'FAIL tmux-bell did not set @bell on a window no focused client shows\n'
+  exit 1
+}
+printf 'ok tmux-bell-mark\n'
+rm "$repo/tmux-set"
+TMUX_CLIENTS='focused @1' PATH=$repo/tmux-bin:$PATH TMUX_PANE=%1 expect_quiet tmux-bell-seen tmux-bell.sh '{}'
+[ ! -e "$repo/tmux-set" ] || {
+  printf 'FAIL tmux-bell set @bell on a window a focused client shows: %s\n' "$(cat "$repo/tmux-set")"
   exit 1
 }
 
 # a private tmux server, with timeout standing in for an agent the pane's shell starts
 if command -v tmux >/dev/null; then
   tested+=(tmux-agent-resume.sh)
-  resume_tmux() { tmux -L "agent-resume-test-$$" -f /dev/null "$@"; }
-  # each pane signals once its hook has run, then stays open so its options can be read
-  resume_tmux new -d -s direct "timeout 5 '$hooks/tmux-agent-resume.sh' claude <<<'{\"session_id\":\"abc\"}'; tmux wait-for -S direct; sleep 5"
-  resume_tmux new -d -s nested "timeout 5 timeout 5 '$hooks/tmux-agent-resume.sh' claude <<<'{\"session_id\":\"abc\"}'; tmux wait-for -S nested; sleep 5"
+  # the agent's prefix, so a server a failed run leaks is the agent's to kill
+  sock=eric-agent-scratch-agent-resume-test-$$
+  resume_tmux() { tmux -L "$sock" -f /dev/null "$@"; }
+  run_hook="'$hooks/tmux-agent-resume.sh' claude <<<'{\"session_id\":\"abc\"}'"
+  # each pane signals once its hook has run, then stays open so its options can be read.
+  # tmux runs a command given as several arguments without a shell, so $SHELL never matters
+  resume_tmux new -d -s direct bash -c "timeout 5 $run_hook; tmux wait-for -S direct; sleep 5"
+  resume_tmux new -d -s nested bash -c "timeout 5 timeout 5 $run_hook; tmux wait-for -S nested; sleep 5"
   # the agent is the pane's own process, as in an agent-side split
-  resume_tmux new -d -s side "exec timeout 5 bash -c \"'$hooks/tmux-agent-resume.sh' claude <<<'{\\\"session_id\\\":\\\"abc\\\"}'; tmux wait-for -S side; sleep 5\""
-  resume_tmux wait-for direct
-  resume_tmux wait-for nested
-  resume_tmux wait-for side
+  resume_tmux new -d -s side timeout 5 bash -c "$run_hook; tmux wait-for -S side; sleep 5"
+  # the pane's timeout 5 ends a stuck hook, so a pane that has not signaled by now never will
+  for pane in direct nested side; do
+    timeout 20 tmux -L "$sock" -f /dev/null wait-for "$pane" || {
+      resume_tmux kill-server 2>/dev/null || true
+      printf 'FAIL tmux-agent-resume: pane %s never signaled\n' "$pane"
+      exit 1
+    }
+  done
   top=$(resume_tmux show -pqv -t =direct: @agent_resume)
   nested=$(resume_tmux show -pqv -t =nested: @agent_resume)
   side=$(resume_tmux show -pqv -t =side: @agent_resume)
@@ -96,11 +125,7 @@ rem_home=$repo/reminders-home
 rem_repo=$repo/reminders-repo
 mkdir -p "$rem_home/.eric"
 git init -q "$rem_repo"
-[ -z "$(cd "$repo" && HOME=$rem_home "$hooks/reminders.sh" <<<'{}')" ] || {
-  printf 'FAIL reminders printed with no lists\n'
-  exit 1
-}
-printf 'ok reminders-empty\n'
+HOME=$rem_home expect_quiet reminders-empty reminders.sh '{}'
 printf -- '- global item\n' >"$rem_home/.eric/reminders.md"
 mkdir "$rem_repo/.eric"
 printf -- '- repo item\n' >"$rem_repo/.eric/reminders.md"
@@ -113,27 +138,80 @@ HOME=$rem_home "$hooks/reminders.sh" <<<"{\"cwd\":\"$repo/reminders-wt\"}" |
 }
 printf 'ok reminders-both\n'
 
+# skills-after-compact.sh names each skill the transcript loaded, once, and stays quiet without one
+tested+=(skills-after-compact.sh)
+sac=$repo/sac.jsonl
+skill_use() { jq -cn --arg s "$1" '{type:"assistant",message:{content:[{type:"tool_use",name:"Skill",input:{skill:$s}}]}}'; }
+{
+  skill_use studying
+  skill_use tex-math
+  skill_use studying
+} >"$sac"
+"$hooks/skills-after-compact.sh" <<<"{\"transcript_path\":\"$sac\"}" |
+  jq -e '.hookSpecificOutput.additionalContext | contains("studying, tex-math") and (test("studying.*studying") | not)' >/dev/null || {
+  printf 'FAIL skills-after-compact did not name each loaded skill once\n'
+  exit 1
+}
+printf 'ok skills-after-compact-named\n'
+# a slash command counts as a skill load only when a skill by that name exists
+slash() { jq -cn --arg c "<command-name>/$1</command-name>" '{type:"user",message:{content:$c}}'; }
+mkdir -p "$repo/sac-home/.claude/skills/audit"
+: >"$repo/sac-home/.claude/skills/audit/SKILL.md"
+{
+  slash model
+  slash audit
+  skill_use audit
+} >"$sac"
+HOME=$repo/sac-home "$hooks/skills-after-compact.sh" <<<"{\"transcript_path\":\"$sac\"}" |
+  jq -e '.hookSpecificOutput.additionalContext | contains("loaded before compaction: audit.")' >/dev/null || {
+  printf 'FAIL skills-after-compact did not name a slash-command skill, once, without other commands\n'
+  exit 1
+}
+printf 'ok skills-after-compact-slash\n'
+# a project skill under the session's cwd counts too
+mkdir -p "$repo/sac-proj/.claude/skills/deploy"
+: >"$repo/sac-proj/.claude/skills/deploy/SKILL.md"
+slash deploy >"$sac"
+HOME=$repo/sac-home "$hooks/skills-after-compact.sh" <<<"{\"transcript_path\":\"$sac\",\"cwd\":\"$repo/sac-proj\"}" |
+  jq -e '.hookSpecificOutput.additionalContext | contains("loaded before compaction: deploy.")' >/dev/null || {
+  printf 'FAIL skills-after-compact did not name a project skill started by slash command\n'
+  exit 1
+}
+printf 'ok skills-after-compact-project\n'
+# a malformed line, such as one cut short by a crash, skips only that line
+{
+  skill_use studying
+  printf '{"type":"assistant","message":{"con\n'
+  skill_use tex-math
+} >"$sac"
+"$hooks/skills-after-compact.sh" <<<"{\"transcript_path\":\"$sac\"}" |
+  jq -e '.hookSpecificOutput.additionalContext | contains("studying, tex-math")' >/dev/null || {
+  printf 'FAIL skills-after-compact dropped the skills after a malformed line\n'
+  exit 1
+}
+printf 'ok skills-after-compact-malformed\n'
+: >"$repo/sac-empty.jsonl"
+expect_quiet skills-after-compact-empty skills-after-compact.sh "{\"transcript_path\":\"$repo/sac-empty.jsonl\"}"
+expect_quiet skills-after-compact-no-transcript skills-after-compact.sh '{}'
+
 # agent-mode.sh adds nothing in manual mode, and the mode line and rules in autonomous mode
 tested+=(agent-mode.sh)
 mode_state=$repo/mode-state
-[ -z "$(XDG_STATE_HOME=$mode_state "$hooks/agent-mode.sh" <<<'{"session_id":"s1"}')" ] || {
-  printf 'FAIL agent-mode printed in manual mode\n'
-  exit 1
-}
-printf 'ok agent-mode-manual\n'
+XDG_STATE_HOME=$mode_state expect_quiet agent-mode-manual agent-mode.sh '{"session_id":"s1"}'
 mkdir -p "$mode_state/agent-mode"
 echo autonomous >"$mode_state/agent-mode/s1"
+rules_first=$(head -n1 "$hooks/../skills/claude/autonomous/rules.md")
+[ -n "$rules_first" ] || {
+  printf 'FAIL the autonomous rules.md has no first line to look for\n'
+  exit 1
+}
 XDG_STATE_HOME=$mode_state "$hooks/agent-mode.sh" <<<'{"session_id":"s1"}' |
-  jq -e '.hookSpecificOutput.additionalContext | startswith("Mode: autonomous") and contains("[autonomous]")' >/dev/null || {
+  jq -e --arg first "$rules_first" '.hookSpecificOutput.additionalContext | startswith("Mode: autonomous") and contains($first)' >/dev/null || {
   printf 'FAIL agent-mode did not give the mode line and rules\n'
   exit 1
 }
 printf 'ok agent-mode-autonomous\n'
-[ -z "$(XDG_STATE_HOME=$mode_state "$hooks/agent-mode.sh" <<<'{"session_id":"s2"}')" ] || {
-  printf 'FAIL agent-mode leaked one session'"'"'s mode into another\n'
-  exit 1
-}
-printf 'ok agent-mode-per-session\n'
+XDG_STATE_HOME=$mode_state expect_quiet agent-mode-per-session agent-mode.sh '{"session_id":"s2"}'
 
 # every script settings.json runs from this directory
 # guard/checks_test.go covers every agent-guard check

@@ -10,7 +10,7 @@ import (
 // Touch ID would approve a plain sudo. elsewhere sudo -n is the right non-hanging check
 func blockSudoProbe(h *hook) decision {
 	if !h.anyCall(func(c shell.Call) bool {
-		return c.Program() == "sudo" && shell.LeadingArgs("sudo", c.Args()).Has("-n", "--non-interactive")
+		return c.Program() == "sudo" && shell.LeadingArgs("sudo", c.Args()).Has("-n", "--non-interactive").Possible()
 	}) {
 		return decision{}
 	}

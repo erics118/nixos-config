@@ -25,14 +25,12 @@ var configLegacy = cli.Opts(`--get --get-all --get-regexp --get-urlmatch --get-c
 	--worktree -f|--file:1 --blob:1 --type:1 --no-type --bool --int --bool-or-int --path --expiry-date -z|--null
 	--name-only --show-origin --show-scope --default:1 --comment:1 --fixed-value --includes --no-includes`)
 
-// overlay is the generated subcommands with the hand-written ones in place of any of the same name
 func overlay(generated, hand map[string]*cli.Spec) map[string]*cli.Spec {
 	out := maps.Clone(generated)
 	maps.Copy(out, hand)
 	return out
 }
 
-// withOptions is a copy of s that takes opts as its options
 func withOptions(s *cli.Spec, opts []cli.Option) *cli.Spec {
 	c := *s
 	c.Options = opts

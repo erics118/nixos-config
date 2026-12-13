@@ -29,7 +29,6 @@ func Home() string {
 	return cmp.Or(Real(home), home)
 }
 
-// Under reports whether p is one of roots or inside one
 func Under(p string, roots ...string) bool {
 	return slices.ContainsFunc(roots, func(r string) bool { return p == r || strings.HasPrefix(p, r+"/") })
 }

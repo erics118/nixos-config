@@ -9,11 +9,11 @@ import (
 )
 
 // Claude Code loads instruction files only from the session's folder and the folders above it.
-// the first Read in another repo carries its AGENTS.md as context, and the first Write or Edit is denied with it.
-// the marker in the transcript means it was shown already
+// the first Read in another repo carries its AGENTS.md as context, and the first Write or Edit is denied with it,
+// or gets it as context when the transcript cannot be read. the marker in the transcript means it was shown already
 func loadRepoInstructions(h *hook) decision {
 	f := h.str("file_path")
-	if f == "" || h.harness != "claude" || h.transcript == "" {
+	if f == "" {
 		return decision{}
 	}
 	f = cmp.Or(throughLink(f), filepath.Clean(f))
@@ -26,7 +26,8 @@ func loadRepoInstructions(h *hook) decision {
 		return decision{}
 	}
 	marker := "Project instructions from " + inst
-	if h.shownBefore(marker) {
+	first, read := h.firstShown(marker)
+	if !first {
 		return decision{}
 	}
 	text, err := os.ReadFile(inst)
@@ -37,7 +38,8 @@ func loadRepoInstructions(h *hook) decision {
 		text = append(text[:9000], "\n[cut at 9000 bytes, Read the file for the rest]"...)
 	}
 	msg := f + " is in a repo whose instructions were not loaded at session start. " + marker + ":\n\n" + string(text)
-	if h.toolName == "Read" {
+	// a deny with no transcript to mark would repeat on every retry
+	if h.toolName == "Read" || !read {
 		return decision{context: []string{msg}}
 	}
 	return deny(msg + "\n\nFollow these instructions, then retry the change.")

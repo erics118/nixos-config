@@ -10,7 +10,7 @@ A fresh implementer subagent per task, a fresh reviewer after it, and one final 
 
 ## Rules for the whole run
 
-- The rulings and stop-and-ask rules in [executing-plans](../executing-plans/SKILL.md) Rules for the whole run apply.
+- The rulings and stop-and-ask rules in [executing-plans](~/.claude/skills/executing-plans/SKILL.md) Rules for the whole run apply.
 - Commits. Invoking this skill is the instruction to commit, on the plan's branch only, one or more commits per task.
 - Hand artifacts over as files. Everything pasted into a dispatch or printed back stays in your context for the rest of the run.
 - Always pass the model explicitly, since an omitted model inherits the session's:

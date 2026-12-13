@@ -64,7 +64,7 @@ function skipInlineCode(text: string, index: number) {
   return index + run;
 }
 
-function skipHtmlCode(text: string, lower: string, index: number) {
+function skipHtmlCode(text: string, index: number) {
   if (text.startsWith("<!--", index)) {
     const closing = text.indexOf("-->", index + 4);
     return closing < 0 ? text.length : closing + 3;
@@ -73,9 +73,11 @@ function skipHtmlCode(text: string, lower: string, index: number) {
   if (!opening) return undefined;
   const openingEnd = text.indexOf(">", index + opening[0].length - 1);
   if (openingEnd < 0) return text.length;
-  const tag = `</${opening[1]!.toLowerCase()}>`;
-  const closing = lower.indexOf(tag, openingEnd + 1);
-  return closing < 0 ? text.length : closing + tag.length;
+  // searched in the text itself, since lowercasing can change its length, as with İ
+  const tag = new RegExp(`</${opening[1]}>`, "gi");
+  tag.lastIndex = openingEnd + 1;
+  const closing = tag.exec(text);
+  return closing ? closing.index + closing[0].length : text.length;
 }
 
 function skipTexVerb(text: string, index: number) {
@@ -92,16 +94,11 @@ function skipTexVerb(text: string, index: number) {
   return closing < 0 ? text.length : closing + 1;
 }
 
-// skips TeX comments and \verb, so a delimiter inside them does not close the formula
+// skips \verb, so a delimiter inside it does not close the formula
+// a % is not a comment: a reply means it as a percent sign, and the helper escapes it
 function findUnescaped(text: string, sequence: string, from: number) {
   let index = from;
   while (index < text.length) {
-    if (text[index] === "%" && !isEscaped(text, index)) {
-      const lineEnd = text.indexOf("\n", index + 1);
-      if (lineEnd < 0) return -1;
-      index = lineEnd + 1;
-      continue;
-    }
     if (text[index] === "\\" && !isEscaped(text, index)) {
       const verbEnd = skipTexVerb(text, index);
       if (verbEnd !== undefined) {
@@ -121,12 +118,6 @@ function findEnvironmentEnd(text: string, from: number, name: string) {
   const stack = [name];
   let index = from;
   while (index < text.length) {
-    if (text[index] === "%" && !isEscaped(text, index)) {
-      const lineEnd = text.indexOf("\n", index + 1);
-      if (lineEnd < 0) return -1;
-      index = lineEnd + 1;
-      continue;
-    }
     if (text[index] !== "\\" || isEscaped(text, index)) {
       index++;
       continue;
@@ -152,10 +143,12 @@ function findEnvironmentEnd(text: string, from: number, name: string) {
 }
 
 // a closing $ hugs its formula and is not followed by a digit, so prices stay text
+// a code span wins over a $ that would close past its backtick, as in CommonMark and pandoc
 function findDollarCloser(text: string, from: number) {
   for (let index = from; index < text.length; index++) {
     const character = text[index];
     if (character === "\n" || character === "\r") return -1;
+    if (character === "`" && !isEscaped(text, index)) return -1;
     if (character !== "$" || isEscaped(text, index)) continue;
     if (
       text[index + 1] === "$" ||
@@ -185,9 +178,18 @@ export function fences(text: string) {
 export function mathSpans(text: string) {
   const spans: Span[] = [];
   if (!/\$|\\\(|\\\[|\\begin\{/.test(text)) return spans;
-  const lower = text.toLowerCase();
   let index = 0;
   const add = (start: number, end: number, tex: string, display: boolean) => {
+    // a formula that starts in a quote has the quote's markers on each later line
+    const lineStart = text.lastIndexOf("\n", start - 1) + 1;
+    const depth =
+      /^(?:[ \t]*>[ \t]?)*/.exec(text.slice(lineStart, start))![0].split(">")
+        .length - 1;
+    if (depth)
+      tex = tex.replace(
+        new RegExp(`\\n(?:[ \\t]*>[ \\t]?){1,${depth}}`, "g"),
+        "\n",
+      );
     if (tex.trim()) spans.push({ start, end, tex: tex.trim(), display });
     index = end;
   };
@@ -204,7 +206,7 @@ export function mathSpans(text: string) {
       continue;
     }
     if (character === "<") {
-      const htmlEnd = skipHtmlCode(text, lower, index);
+      const htmlEnd = skipHtmlCode(text, index);
       if (htmlEnd !== undefined) {
         index = htmlEnd;
         continue;

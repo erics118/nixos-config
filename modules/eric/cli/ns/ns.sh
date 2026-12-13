@@ -109,7 +109,7 @@ COPY_CMD="$COPY_CMD | $CLIP ;; esac"
 
 # shellcheck disable=SC2016
 NIX_SHELL_CMD='pkg=$(printf "%s" {} | sed "s:nixpkgs/ *::g")'
-NIX_SHELL_CMD="$NIX_SHELL_CMD; echo \"Running: nix shell nixpkgs#\$pkg\"; nix shell \"nixpkgs#\$pkg\" --command \$SHELL"
+NIX_SHELL_CMD="$NIX_SHELL_CMD; echo \"Running: nix shell --impure nixpkgs#\$pkg\"; nix shell --impure \"nixpkgs#\$pkg\" --command \$SHELL"
 
 # shellcheck disable=SC2016
 PREVIEW_WINDOW='

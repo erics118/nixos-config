@@ -4,8 +4,8 @@ import (
 	"agent-guard/internal/workspace"
 )
 
-// steer the agent to the real repo path of a nix-managed dotfile symlink, and block a write through a link
-// anywhere along the path that lands outside the approved roots.
+// deny a file tool on a symlink into a nix-managed repo, naming the real path, and a write through a link anywhere
+// along the path that lands outside the approved roots.
 // a silent rewrite would desync Claude's read tracking, since Read stays on the link and Write moves to the target
 func denySymlinkPath(h *hook) decision {
 	f := h.str("file_path")

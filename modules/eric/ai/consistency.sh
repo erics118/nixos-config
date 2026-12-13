@@ -11,6 +11,14 @@ settings=$ai/claude/settings.json
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
+# a direct run puts the working tree's guard first on PATH, since the installed one can predate it.
+# checks.nix passes a store copy of this directory and puts the guard built from it on PATH
+if [[ $ai != /nix/store/* ]]; then
+  (cd -- "$ai/guard" && go build -o "$work/guard-bin/agent-guard" .)
+  PATH=$work/guard-bin:$PATH
+fi
+printf 'ok checking %s\n' "$(command -v agent-guard)"
+
 # the claude matchers name exactly the tools the checks run on, so a check on a new tool is never left unhooked
 for event in pre post; do
   key=PreToolUse
@@ -62,7 +70,7 @@ for codex_agent in "$ai"/codex/agents/*.toml; do
 done
 
 # the inline SessionStart check stays quiet while every hook exists, and names one that is gone
-startup_check=$(jq -r '.hooks.SessionStart[].hooks[].command | select(contains("guard hooks missing"))' "$settings")
+startup_check=$(jq -r '.hooks.SessionStart[].hooks[].command | select(contains("hook scripts missing"))' "$settings")
 check_home=$work/check-home
 mkdir -p "$check_home/.claude" "$check_home/.agents"
 cp "$settings" "$check_home/.claude/settings.json"

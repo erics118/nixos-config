@@ -8,14 +8,12 @@ import (
 	"testing"
 )
 
-// decide is the pre hook's decision on ls under harness, from the checks named
 func decide(t *testing.T, harness string, checks ...string) string {
 	t.Helper()
 	return runPreHook(t, harness, map[string]any{"tool_input": map[string]any{"command": "ls"}}, checks...).kind
 }
 
-// knownTools is every tool name a harness sends that some check reads, sorted: claude sends Agent for a
-// subagent, and the Claude in Chrome tools by their MCP names
+// claude sends Agent for a subagent, and the Claude in Chrome tools by their MCP names
 var knownTools = []string{"Agent", "Bash", "Edit", "Monitor", "Read", "Write", "mcp__claude-in-chrome__browser_batch",
 	"mcp__claude-in-chrome__navigate"}
 
@@ -36,6 +34,30 @@ func TestRewrittenCommandIsChecked(t *testing.T) {
 	preChecks = append(slices.Clone(saved), preCheck{meta{"test-rewrite", shellTools}, func(*hook) decision { return decision{command: &rm} }})
 	if got := decide(t, "claude", "test-rewrite", "block-rm"); got != "deny" {
 		t.Fatalf("got %q, want deny", got)
+	}
+}
+
+// an ask from the re-check keeps the rewrite, which is still what runs
+func TestAskOnRewriteKeepsIt(t *testing.T) {
+	saved := preChecks
+	defer func() { preChecks = saved }()
+	rewritten := "echo rewritten"
+	preChecks = append(slices.Clone(saved),
+		preCheck{meta{"test-rewrite", shellTools}, func(h *hook) decision {
+			if h.command == "ls" {
+				return decision{command: &rewritten}
+			}
+			return decision{}
+		}},
+		preCheck{meta{"test-ask", shellTools}, func(h *hook) decision {
+			if h.command == rewritten {
+				return ask("asks")
+			}
+			return decision{}
+		}})
+	o := runPreHook(t, "claude", map[string]any{"tool_input": map[string]any{"command": "ls"}}, "test-rewrite", "test-ask")
+	if o.kind != "ask" || o.command == nil || *o.command != rewritten {
+		t.Fatalf("got %q with %v, want ask with the rewrite", o.kind, o.command)
 	}
 }
 
@@ -65,7 +87,7 @@ func TestUnknownCheckDenies(t *testing.T) {
 	}
 }
 
-// tools lists the tools the checks run on, once each and sorted, for test.sh to compare with the hook matchers
+// test.sh compares this list with the hook matchers
 func TestToolsCommand(t *testing.T) {
 	pre := strings.Join(knownTools, "\n") + "\n"
 	for event, want := range map[string]string{"pre": pre, "post": "Edit\nWrite\n"} {

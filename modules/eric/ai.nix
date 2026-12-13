@@ -26,7 +26,6 @@
         );
       context7Mcp = pkgs.writeShellApplication {
         name = "context7-mcp";
-        runtimeInputs = [ pkgs.nodejs ];
         text = ''
           KEY_FILE=/run/secrets/api/context7
           CONTEXT7_API_KEY="''${CONTEXT7_API_KEY:-}"
@@ -38,12 +37,10 @@
             exit 1
           fi
           export CONTEXT7_API_KEY
-          npm_config_cache="''${XDG_CACHE_HOME:-$HOME/.cache}/context7/npm"
-          export npm_config_cache
           # nix node trusts only NIX_SSL_CERT_FILE, which codex strips from mcp servers
           export NIX_SSL_CERT_FILE="''${NIX_SSL_CERT_FILE:-/etc/ssl/certs/ca-certificates.crt}"
 
-          exec npx --yes @upstash/context7-mcp@4.0.2
+          exec ${lib.getExe pkgs.context7-mcp}
         '';
       };
       cornellConfluenceMcp = pkgs.writeShellApplication {
@@ -120,6 +117,7 @@
 
       home.packages = with pkgs; [
         agent-guard
+        antigravity-cli
         ccusage
         context7Mcp
         cornellConfluenceMcp

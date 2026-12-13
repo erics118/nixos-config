@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"agent-guard/internal/cli"
 	"agent-guard/internal/shell"
 	"agent-guard/internal/workspace"
 )
@@ -105,7 +106,7 @@ func flakePaths(c shell.Call) []string {
 			}
 		}
 	case "darwin-rebuild", "nixos-rebuild", "home-manager":
-		if f, ok := c.Parsed().Value("--flake"); ok {
+		if f, m := c.Parsed().Value("--flake"); m == cli.Yes {
 			add(f)
 		}
 	}

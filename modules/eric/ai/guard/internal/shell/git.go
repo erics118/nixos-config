@@ -7,7 +7,6 @@ import (
 	"strings"
 )
 
-// Git is the call resolved against the git spec, and whether the call runs git
 func (c Call) Git() (cli.Result, bool) {
 	if c.Program() != "git" {
 		return cli.Result{}, false
@@ -18,8 +17,7 @@ func (c Call) Git() (cli.Result, bool) {
 	return cli.Resolve(specs.Git, c.Argv), true
 }
 
-// GitSub is the subcommand path below git, such as worktree add: empty for git alone,
-// and shorter than the words name when they are not resolved
+// shorter than the words name when they are not resolved
 func GitSub(r cli.Result) []string {
 	if len(r.Path) == 0 {
 		return nil
@@ -27,7 +25,6 @@ func GitSub(r cli.Result) []string {
 	return r.Path[1:]
 }
 
-// subStart is the index of the word git reads as its subcommand or an alias, past its global options
 func subStart(r cli.Result) int {
 	if len(r.PathWords) > 1 {
 		return r.PathWords[1]
@@ -35,7 +32,6 @@ func subStart(r cli.Result) int {
 	return r.End
 }
 
-// GitWords is the subcommand or alias and the words after it, or nil for git alone
 func GitWords(r cli.Result) []string {
 	if i := subStart(r); i < len(r.Words) {
 		return r.Words[i:]
@@ -43,7 +39,6 @@ func GitWords(r cli.Result) []string {
 	return nil
 }
 
-// gitGlobals is git's options before its subcommand, and SubOpts the options after it
 func gitGlobals(r cli.Result) []cli.Opt {
 	return slices.DeleteFunc(slices.Clone(r.Opts), func(o cli.Opt) bool { return o.Word >= subStart(r) })
 }
@@ -52,11 +47,10 @@ func SubOpts(r cli.Result) []cli.Opt {
 	return slices.DeleteFunc(slices.Clone(r.Opts), func(o cli.Opt) bool { return o.Word < subStart(r) })
 }
 
-// a GitSetting is one -c or --config-env setting before git's subcommand. fromEnv marks --config-env,
-// whose value names a variable to read
 type GitSetting struct {
 	Key, Value string
-	fromEnv    bool
+	// fromEnv marks --config-env, whose value names a variable to read
+	fromEnv bool
 }
 
 func (c Call) GitSettings() []GitSetting {
@@ -64,6 +58,11 @@ func (c Call) GitSettings() []GitSetting {
 	if !ok {
 		return nil
 	}
+	return Settings(r)
+}
+
+// Settings is the -c and --config-env settings among a git command's global options, keys lowercased
+func Settings(r cli.Result) []GitSetting {
 	var out []GitSetting
 	for _, o := range gitGlobals(r) {
 		if o.Is("-c", "--config-env") && len(o.Values) > 0 {
@@ -74,7 +73,6 @@ func (c Call) GitSettings() []GitSetting {
 	return out
 }
 
-// Repo is the directory git runs in: the call's dir, then each -C in turn, as git applies them. "" when unknown
 func (c Call) Repo() string {
 	d := c.Dir
 	r, _ := c.Git()

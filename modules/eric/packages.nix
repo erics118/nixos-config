@@ -43,6 +43,10 @@
           docker-sbx
           screen
           poppler-utils # pdf rendering
+          mupdf # mutool: pdf rendering and splitting
+          imagemagick # contact sheets of rendered pages
+          ocrmypdf # ocr for scanned pdfs
+          pandoc # html notes to text
 
           # fonts
           nerd-fonts.hack

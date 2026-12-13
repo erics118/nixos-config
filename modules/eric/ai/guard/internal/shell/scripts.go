@@ -3,12 +3,17 @@ package shell
 import (
 	"agent-guard/internal/cli"
 	"agent-guard/internal/cli/specs"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
 )
+
+// unreadable is the script scriptOf gives for an option that may name one in a form the guard cannot read.
+// no word holds a NUL, so it never stands for a real script
+const unreadable = "\x00unreadable"
 
 func scriptOf(a []string) (string, bool) {
 	words := a[min(1, len(a)):]
@@ -19,9 +24,21 @@ func scriptOf(a []string) (string, bool) {
 	case c == "watch":
 		return strings.Join(LeadingArgs("watch", words).Operands, " "), true
 	case c == "script" || c == "flock" || c == "nix-shell" || c == "npx":
-		return ParseArgs(c, words).Value("-c", "--command", "--run", "--call")
+		s, m := value(ParseArgs(c, words), "-c", "--command", "--run", "--call")
+		if m == cli.Maybe {
+			return unreadable, true
+		}
+		return s, m == cli.Yes
+	// env runs the first -S, and an -S it may read in a form the guard cannot, such as --sp, is an unknown script
 	case c == "env":
-		return LeadingArgs("env", words).Value("-S", "--split-string")
+		lead := LeadingArgs("env", words)
+		split := []string{"-S", "--split-string"}
+		if _, m := value(lead, split...); m == cli.Maybe {
+			return unreadable, true
+		} else if m == cli.Yes {
+			return At(lead.Values(split...), 0), true
+		}
+		return "", false
 	// trap - resets a signal, and trap with only -l or -p prints
 	case c == "trap":
 		ops := ParseArgs("trap", words).Operands
@@ -40,7 +57,7 @@ func scriptOf(a []string) (string, bool) {
 		}
 	// a shell reads its options up to the first operand, -c among them, and takes that operand as the script
 	case slices.Contains(shells, c):
-		if lead := LeadingArgs(c, words); lead.Has("-c") {
+		if lead := LeadingArgs(c, words); lead.Has("-c").Possible() {
 			return At(lead.Operands, 0), len(lead.Operands) > 0
 		}
 	}
@@ -50,7 +67,7 @@ func scriptOf(a []string) (string, bool) {
 // Info reports a call that only prints help or its version: --help or --version read as its own option,
 // not as another option's value, such as nix --arg x --help
 func Info(a []string) bool {
-	return ParseArgs(program(At(a, 0)), a[min(1, len(a)):]).Has("--help", "--version")
+	return ParseArgs(program(At(a, 0)), a[min(1, len(a)):]).Has("--help", "--version") == cli.Yes
 }
 
 // pipeFile names a pipe, so a shell that runs it as a script file reads hidden input
@@ -58,9 +75,6 @@ func pipeFile(w string) bool {
 	return w == "/dev/stdin" || strings.HasPrefix(w, "/dev/fd/") || strings.HasPrefix(w, "/proc/self/fd/") || w == Unknown
 }
 
-// readsScript reports a shell that reads its script from standard input or a pipe it names: a shell with -s,
-// no script file, or /dev/stdin or <(...) as one, source or . of a pipe, sudo -s or -i with no command,
-// and a nix or nix-shell shell with no command
 func readsScript(a []string) bool {
 	words := a[min(1, len(a)):]
 	switch c := program(At(a, 0)); {
@@ -68,10 +82,10 @@ func readsScript(a []string) bool {
 		lead := LeadingArgs(c, words)
 		// -n parses the script but runs nothing, so where the script comes from does not matter.
 		// help counts only among the shell's own options, since a word after them goes to the script
-		if lead.Has("-n", "--help", "--version") {
+		if lead.Has("-n", "--help", "--version") == cli.Yes {
 			return false
 		}
-		return lead.Has("-s") || len(lead.Operands) == 0 || pipeFile(lead.Operands[0])
+		return lead.Has("-s").Possible() || len(lead.Operands) == 0 || pipeFile(lead.Operands[0])
 	// source passes the words after its file to the script, so a --help there is the script's, not help
 	case c == "source" || c == ".":
 		return pipeFile(At(ParseArgs(c, words).Operands, 0))
@@ -81,16 +95,16 @@ func readsScript(a []string) bool {
 		if At(sub, 0) != "develop" && At(sub, 0) != "shell" {
 			return false
 		}
-		help := ParseArgs("nix", a[1:len(a)-len(sub)]).Has("--help", "--version") ||
-			ParseArgs("nix "+sub[0], sub[1:]).Has("--help", "--version")
+		help := ParseArgs("nix", a[1:len(a)-len(sub)]).Has("--help", "--version") == cli.Yes ||
+			ParseArgs("nix "+sub[0], sub[1:]).Has("--help", "--version") == cli.Yes
 		return !help && afterWord(sub, "-c", "--command") == 0
 	case Info(a):
 		return false
 	case c == "sudo":
 		lead := LeadingArgs("sudo", words)
-		return len(lead.Operands) == 0 && lead.Has("-s", "-i", "--shell", "--login")
+		return len(lead.Operands) == 0 && lead.Has("-s", "-i", "--shell", "--login").Possible()
 	case c == "nix-shell":
-		return !ParseArgs("nix-shell", words).Has("--run", "--command")
+		return ParseArgs("nix-shell", words).Has("--run", "--command") != cli.Yes
 	}
 	return false
 }
@@ -107,14 +121,13 @@ var programOpts = map[string][]string{
 // which reads its program from standard input
 func readsProgram(a []string) bool {
 	g := Interpreter(program(At(a, 0)))
-	if g == "" || LeadingArgs(g, a[1:]).Has("--help", "--version") {
+	if g == "" || LeadingArgs(g, a[1:]).Has("--help", "--version") == cli.Yes {
 		return false
 	}
 	p := ParseArgs(g, a[1:])
-	return (len(p.Operands) == 0 || p.Operands[0] == "-") && !p.Has(programOpts[g]...)
+	return (len(p.Operands) == 0 || p.Operands[0] == "-") && p.Has(programOpts[g]...) != cli.Yes
 }
 
-// Interpreter is the grammar of a python, node, ruby, or perl program name, or ""
 func Interpreter(name string) string {
 	if !interpreters.MatchString(name) {
 		return ""
@@ -125,7 +138,6 @@ func Interpreter(name string) string {
 	return name
 }
 
-// hereText is the text a here-string or heredoc gives the call, the first one in its redirects
 func (c Call) hereText() (string, bool) {
 	for _, r := range c.Redirs {
 		if r.Op == syntax.WordHdoc {
@@ -145,14 +157,15 @@ var commandVars = []string{"GIT_PAGER", "GIT_EDITOR", "GIT_SEQUENCE_EDITOR", "GI
 // variables that name a startup file a shell reads before its script
 var startupVars = []string{"BASH_ENV", "ZDOTDIR"}
 
-// setShellCode records the shell code a call runs and anything it runs that the guard cannot see
 func (c *Call) setShellCode() {
 	a := c.Argv
-	if slices.Contains(foreignShells, program(At(a, 0))) && !LeadingArgs(program(At(a, 0)), a[min(1, len(a)):]).Has("--help", "--version") {
+	if slices.Contains(foreignShells, program(At(a, 0))) && LeadingArgs(program(At(a, 0)), a[min(1, len(a)):]).Has("--help", "--version") != cli.Yes {
 		c.Hidden = hiddenShell
 		return
 	}
-	if s, ok := scriptOf(a); ok {
+	if s, ok := scriptOf(a); ok && s == unreadable {
+		c.Hidden = hiddenOpt
+	} else if ok {
 		c.shellCode = append(c.shellCode, s)
 	} else if readsScript(a) {
 		if s, ok := c.hereText(); ok {
@@ -183,8 +196,8 @@ func (c *Call) setShellCode() {
 	}
 }
 
-// git settings whose value is a command git runs
-var gitCommandKey = regexp.MustCompile(`^(core\.(fsmonitor|pager|editor|sshcommand|askpass|alternaterefscommand)|diff\.external|` +
+// GitCommandKey matches the git settings whose value is a command git runs
+var GitCommandKey = regexp.MustCompile(`^(core\.(fsmonitor|pager|editor|sshcommand|askpass|alternaterefscommand)|diff\.external|` +
 	`sequence\.editor|credential\.(.+\.)?helper|gpg\.(.+\.)?program|pager\..+|(diff|merge|filter)\..+\.(textconv|command|driver|clean|smudge|process))$`)
 
 // gitConfigScripts is the commands a git call's -c settings run. core.hooksPath, or a command setting
@@ -192,20 +205,40 @@ var gitCommandKey = regexp.MustCompile(`^(core\.(fsmonitor|pager|editor|sshcomma
 func (c Call) gitConfigScripts() (scripts []string, hides bool) {
 	for _, s := range c.GitSettings() {
 		switch {
-		case s.Key == "core.hookspath" || (gitCommandKey.MatchString(s.Key) && s.fromEnv):
+		case s.Key == "core.hookspath" || (GitCommandKey.MatchString(s.Key) && s.fromEnv):
 			hides = true
-		case gitCommandKey.MatchString(s.Key):
+		case GitCommandKey.MatchString(s.Key):
 			scripts = append(scripts, strings.TrimPrefix(s.Value, "!"))
 		}
 	}
 	return scripts, hides
 }
 
-// tmux subcommands that run a shell command, by their short names too
+// tmux subcommands that run a shell command or type keys, by their short names too
 var tmuxRunners = map[string]string{"new-session": "new-session", "new": "new-session", "new-window": "new-window", "neww": "new-window",
 	"split-window": "split-window", "splitw": "split-window", "respawn-pane": "respawn-pane", "respawnp": "respawn-pane",
 	"respawn-window": "respawn-window", "respawnw": "respawn-window", "run-shell": "run-shell", "run": "run-shell",
-	"display-popup": "display-popup", "popup": "display-popup", "pipe-pane": "pipe-pane", "pipep": "pipe-pane", "if-shell": "if-shell", "if": "if-shell"}
+	"display-popup": "display-popup", "popup": "display-popup", "pipe-pane": "pipe-pane", "pipep": "pipe-pane", "if-shell": "if-shell", "if": "if-shell",
+	"send-keys": "send-keys", "send": "send-keys"}
+
+// tmuxRunnersFor is the runners a tmux command word names: its own name or alias, or, since tmux also reads a unique
+// prefix of a name, every runner it starts. an ambiguous prefix tmux refuses, so reading it as each runner is safe.
+// display is display-message's alias, which tmux takes over the prefix of display-popup
+func tmuxRunnersFor(word string) []string {
+	if name, ok := tmuxRunners[word]; ok {
+		return []string{name}
+	}
+	if word == "" || word == "display" {
+		return nil
+	}
+	var out []string
+	for _, name := range slices.Sorted(maps.Values(tmuxRunners)) {
+		if strings.HasPrefix(name, word) && !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
 
 var (
 	// the keys that end a line, so the shell in the pane runs it
@@ -245,15 +278,13 @@ func rexScripts(a []string) []string {
 	return typedLines([]string{strings.Join(ParseArgs("rex send", ops[1:]).Operands, " ")})
 }
 
-// tmuxScripts is the shell commands a tmux call runs: its -c command, and the command string of each
-// new-session, split-window, run-shell, and the like, in a chain split by ;
 func tmuxScripts(a []string) []string {
 	if program(At(a, 0)) != "tmux" {
 		return nil
 	}
 	var out []string
 	lead := LeadingArgs("tmux", a[1:])
-	if s, ok := lead.Value("-c"); ok {
+	if s, m := lead.Value("-c"); m.Possible() {
 		out = append(out, s)
 	}
 	for rest := lead.Operands; len(rest) > 0; {
@@ -263,24 +294,22 @@ func tmuxScripts(a []string) []string {
 		} else {
 			rest = nil
 		}
-		if At(cmd, 0) == "send-keys" || At(cmd, 0) == "send" {
-			out = append(out, typedLines(ParseArgs("tmux send-keys", cmd[1:]).Operands)...)
-			continue
-		}
-		name, ok := tmuxRunners[At(cmd, 0)]
-		if !ok {
-			continue
-		}
-		ops := ParseArgs("tmux "+name, cmd[1:]).Operands
-		// if-shell runs its condition as shell code, and its then and else commands as tmux commands
-		if name == "if-shell" {
-			for _, s := range ops[min(1, len(ops)):] {
-				out = append(out, "tmux "+s)
+		for _, name := range tmuxRunnersFor(At(cmd, 0)) {
+			ops := ParseArgs("tmux "+name, cmd[1:]).Operands
+			switch name {
+			case "send-keys":
+				out = append(out, typedLines(ops)...)
+				continue
+			// if-shell runs its condition as shell code, and its then and else commands as tmux commands
+			case "if-shell":
+				for _, s := range ops[min(1, len(ops)):] {
+					out = append(out, "tmux "+s)
+				}
+				ops = ops[:min(1, len(ops))]
 			}
-			ops = ops[:min(1, len(ops))]
-		}
-		if len(ops) > 0 {
-			out = append(out, strings.Join(ops, " "))
+			if len(ops) > 0 {
+				out = append(out, strings.Join(ops, " "))
+			}
 		}
 	}
 	return out

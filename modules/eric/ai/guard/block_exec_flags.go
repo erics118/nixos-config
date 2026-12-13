@@ -1,6 +1,7 @@
 package main
 
 import (
+	"agent-guard/internal/cli"
 	"agent-guard/internal/shell"
 )
 
@@ -12,12 +13,11 @@ var execOpts = map[string][]string{
 	"tree": {"-o"},
 }
 
-// block the flags that turn an allowlisted read-only tool into a writer or a launcher.
-// the agents approve fd, rg, sort, tree, uniq, git diff, and git log without asking, so these
-// would run an arbitrary command or write a file with no prompt
+// block the flags that turn a read-only tool the agents' allowlists approve into a writer or a launcher, which would
+// then run with no prompt: execOpts, uniq with an output file, git diff, log, or show --output, and git grep -O
 func blockExecFlags(h *hook) decision {
 	if h.anyCall(execFlag) {
-		return deny("fd -x/--exec, rg --pre or --hostname-bin, sort -o or --compress-program, tree -o, uniq with an output file, and git diff/log/show --output run a command or write a file, which their read-only approval does not cover. Run the command or the write as its own step, such as a shell loop over the fd output.")
+		return deny("fd -x/--exec, rg --pre or --hostname-bin, sort -o or --compress-program, tree -o, uniq with an output file, git diff/log/show --output, and git grep -O run a command or write a file, which their read-only approval does not cover. Run the command or the write as its own step, such as a shell loop over the fd output.")
 	}
 	return decision{}
 }
@@ -28,9 +28,12 @@ func execFlag(c shell.Call) bool {
 		return len(c.Parsed().Operands) > 1
 	}
 	if flags, ok := execOpts[t]; ok {
-		return c.Parsed().Has(flags...)
+		return c.Parsed().Has(flags...).Possible()
 	}
 	r, ok := c.Git()
+	if ok && r.Is("git", "grep") != cli.No && r.Has("-O", "--open-files-in-pager").Possible() {
+		return true
+	}
 	_, m := shell.GitOutput(r)
 	return ok && m.Possible()
 }

@@ -20,7 +20,6 @@ var (
 	shebangLine = regexp.MustCompile(`^#!`)
 )
 
-// commentStyle is how a language writes comments
 type commentStyle int
 
 const (
@@ -31,7 +30,6 @@ const (
 	dashComments               // -- lines
 )
 
-// styleOf is the comment style of each file extension the check reads
 var styleOf = func() map[string]commentStyle {
 	m := map[string]commentStyle{}
 	for style, exts := range map[commentStyle]string{
@@ -40,36 +38,36 @@ var styleOf = func() map[string]commentStyle {
 		hashComments:  ".sh .bash .zsh .py .nix .yaml .yml .toml .rb .pl",
 		dashComments:  ".lua",
 	} {
-		for _, ext := range strings.Fields(exts) {
+		for ext := range strings.FieldsSeq(exts) {
 			m[ext] = style
 		}
 	}
 	return m
 }()
 
-// flag comment blocks longer than 3 lines in the text an edit introduced.
-// scans only newly written text, so pre-existing blocks in an edited file stay quiet
-func warnCommentBlock(h *hook) (string, int) {
+// flag the longest comment block over 3 lines in the text this call wrote: an Edit's new strings, or a Write's whole
+// content. a header that opens the file is left out, and blocks an Edit left alone stay quiet
+func warnCommentBlock(h *hook) string {
 	f := h.str("file_path")
 	style := styleOf[filepath.Ext(f)]
 	if style == noComments || !workspace.IsFile(f) {
-		return "", 0
+		return ""
 	}
 	// only the text this tool call wrote. pi's edits are separate places, so a blank line keeps their comments apart
-	added := strings.Join(h.edit().added(), "\n\n")
+	added := strings.Join(h.added(), "\n\n")
 	file, err := os.ReadFile(f)
 	if added == "" || err != nil {
-		return "", 0
+		return ""
 	}
 	lines := strings.Split(added, "\n")
 	// a block that opens the file is a header (license, userscript metadata), not an essay
 	atTop := strings.SplitN(string(file), "\n", 2)[0] == lines[0]
 	longest, end := longestComment(lines, style, atTop)
 	if longest < 4 {
-		return "", 0
+		return ""
 	}
 	loc := locate(f, string(file), lines[end-longest+1:end+1])
-	return fmt.Sprintf("comment block of %d lines ending at %s. AGENTS.md: one line is best, two or three max, never a rationale/essay block. cut it to the durable fact or delete it.\n", longest, loc), 2
+	return fmt.Sprintf("comment block of %d lines ending at %s. AGENTS.md: one line is best, two or three max, never a rationale/essay block. cut it to the durable fact or delete it.\n", longest, loc)
 }
 
 // longestComment is the length of the longest run of comment lines and the index of its last line,

@@ -23,7 +23,7 @@ and never poll with `pgrep -f`.
 ## First turn
 
 ```bash
-d=$(mktemp -d) && echo "$d"
+d=$(~/.agents/bin/new-scratch.sh consult-claude) && echo "$d"
 cd /path/to/repo && claude --print \
   --model claude-opus-5-5 \
   --permission-mode plan \

@@ -2,25 +2,24 @@ package main
 
 import "slices"
 
-// meta names a check and the tool calls it runs on, by Claude Code's tool names, which pi and Codex calls arrive under too
+// tools are Claude Code's tool names, which pi and Codex calls arrive under too
 type meta struct {
 	name  string
 	tools []string
 }
 
-// info is the meta both check kinds embed, which lets pick and toolsOf take either kind
+// info lets pick and toolsOf take either check kind
 func (m meta) info() meta { return m }
 
-// a pre check runs before a tool call and returns a decision. a check that panics denies
 type preCheck struct {
 	meta
 	run func(*hook) decision
 }
 
-// a post check runs after a tool call and returns its message for the model and its exit code
+// a post check returns a warning for the model, or ""
 type postCheck struct {
 	meta
-	run func(*hook) (string, int)
+	run func(*hook) string
 }
 
 var (
@@ -28,7 +27,7 @@ var (
 	fileTools  = []string{"Write", "Edit"}
 )
 
-// preChecks run in this order: a deny wins at once, the first ask wins over later ones, and the last rewrite wins
+// preChecks run in this order, which checkOnce combines
 var preChecks = []preCheck{
 	{meta{"deny-symlink-path", []string{"Read", "Write", "Edit"}}, denySymlinkPath},
 	{meta{"load-repo-instructions", []string{"Read", "Write", "Edit"}}, loadRepoInstructions},
@@ -56,6 +55,7 @@ var preChecks = []preCheck{
 	{meta{"block-worktree", shellTools}, blockWorktree},
 	{meta{"block-agent-worktree", []string{"Agent"}}, blockAgentWorktree},
 	{meta{"warn-pipe-head-tail", shellTools}, warnPipeHeadTail},
+	{meta{"warn-nix-shell-installed", shellTools}, warnNixShellInstalled},
 	{meta{"block-write-tracked", []string{"Write"}}, blockWriteTracked},
 	{meta{"block-browser-url", []string{"mcp__claude-in-chrome__navigate", "mcp__claude-in-chrome__browser_batch"}}, blockBrowserURL},
 }
@@ -65,7 +65,7 @@ var postChecks = []postCheck{
 	{meta{"warn-comment-block", fileTools}, warnCommentBlock},
 }
 
-// toolsOf is every tool some check runs on, once each and sorted, which the hook matchers must name
+// the hook matchers must name every tool this returns
 func toolsOf[C interface{ info() meta }](checks []C) []string {
 	var tools []string
 	for _, c := range checks {
@@ -75,8 +75,7 @@ func toolsOf[C interface{ info() meta }](checks []C) []string {
 	return slices.Compact(tools)
 }
 
-// pick returns the checks named, in that order, or every check that runs on tool when none are.
-// missing is a name no check has
+// pick returns the checks named, in that order, or every check that runs on tool when none are
 func pick[C interface{ info() meta }](checks []C, tool string, names []string) (picked []C, missing string) {
 	if len(names) == 0 {
 		for _, c := range checks {

@@ -43,7 +43,6 @@ func TestTracked(t *testing.T) {
 	}
 }
 
-// on a filesystem that ignores case, a tracked file written under another case is still that file
 func TestTrackedIgnoresCase(t *testing.T) {
 	upper := filepath.Join(repo(t), "TRACKED.txt")
 	if !Exists(upper) {
@@ -54,7 +53,6 @@ func TestTrackedIgnoresCase(t *testing.T) {
 	}
 }
 
-// git that cannot run cannot say a file is untracked, so the file counts as tracked
 func TestTrackedWithoutGit(t *testing.T) {
 	f := filepath.Join(repo(t), "new.txt")
 	t.Setenv("PATH", t.TempDir())

@@ -617,14 +617,27 @@ rex.action({
             end
         end
         local current = owning_worktree(paths, cwd)
+        -- git lists the main worktree first
+        local main = paths[1]
         local items = {}
+        local home = os.getenv("HOME")
         for _, path in ipairs(paths) do
+            local subtitle = path
+            if path:sub(1, #main + 1) == main .. "/" then
+                subtitle = path:sub(#main + 2)
+            elseif home and (path == home or path:sub(1, #home + 1) == home .. "/") then
+                subtitle = "~" .. path:sub(#home + 1)
+            end
+            local detail = path == current and "current" or open[path] and "open" or nil
+            if path == main then
+                detail = detail and "root, " .. detail or "root"
+            end
             local item = {
                 id = path,
                 title = branches[path] or path:match("[^/]+$"),
-                subtitle = path,
+                subtitle = subtitle,
                 icon = "branch",
-                detail = path == current and "current" or open[path] and "open" or nil,
+                detail = detail,
             }
             table.insert(items, path == current and 1 or #items + 1, item)
         end

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -15,8 +16,8 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-// verdict is what a check decides about a call, spelled as the harnesses' permissionDecision.
-// denied and asked are participles, since deny and ask name the functions that build those decisions
+// spelled as the harnesses' permissionDecision. denied and asked are participles,
+// since deny and ask name the functions that build those decisions
 type verdict string
 
 const (
@@ -25,15 +26,22 @@ const (
 	asked  verdict = "ask"
 )
 
+type harness string
+
+const (
+	harnessClaude harness = "claude"
+	harnessCodex  harness = "codex"
+	harnessPi     harness = "pi"
+)
+
 // a decision with no verdict, no command, and no context lets the call through
 type decision struct {
 	kind    verdict
 	reason  string
 	command *string
-	// updated overrides fields of the tool input (updatedInput), such as a Write's content normalized to ASCII
+	// updatedInput: fields of the tool input to override
 	updated map[string]json.RawMessage
-	// context is additionalContext added to the model's context alongside the tool result: a non-blocking
-	// warning that lets the call run. several checks' contexts accumulate
+	// additionalContext: a warning that lets the call run. several checks' contexts accumulate
 	context []string
 	// unapplied is the deny reason when the harness cannot apply updated
 	unapplied string
@@ -66,15 +74,15 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "usage: agent-guard pre|post claude|codex|pi [check...], agent-guard checks, or agent-guard tools pre|post")
 		return 2
 	}
-	event, harness, names := args[0], args[1], args[2:]
-	if !slices.Contains([]string{"claude", "codex", "pi"}, harness) {
-		return failClosed(event, stdout, stderr, fmt.Sprintf("The guard does not know the harness %q, so the call was not checked.", harness))
+	event, from, names := args[0], harness(args[1]), args[2:]
+	if !slices.Contains([]harness{harnessClaude, harnessCodex, harnessPi}, from) {
+		return failClosed(event, stdout, stderr, fmt.Sprintf("The guard does not know the harness %q, so the call was not checked.", from))
 	}
 	raw, err := io.ReadAll(stdin)
 	if err != nil {
 		return failClosed(event, stdout, stderr, fmt.Sprintf("The guard could not read the hook event: %v, so the call was not checked.", err))
 	}
-	h, err := newHook(harness, raw)
+	h, err := newHook(from, raw)
 	if err != nil {
 		return failClosed(event, stdout, stderr, fmt.Sprintf("The guard could not parse the hook event: %v, so the call was not checked.", err))
 	}
@@ -127,8 +135,12 @@ func runPre(h *hook, checks []preCheck) decision {
 	again.command = *out.command
 	again.forget()
 	second := checkOnce(&again, checks)
-	if second.kind == denied || (second.kind == asked && out.kind == allow) {
+	if second.kind == denied {
 		return second
+	}
+	// the rewrite is still what runs, so an ask from the second pass carries it
+	if second.kind == asked && out.kind == allow {
+		out.kind, out.reason = asked, second.reason
 	}
 	return out
 }
@@ -188,14 +200,14 @@ func checkOnce(h *hook, checks []preCheck) decision {
 // shape fits a decision to what the harness can do. claude does all of it. codex runs an ask as allow and
 // applies a rewrite only with an allow, so an ask denies and rewrites drop. pi applies only a command rewrite.
 // a rewrite of tool input other than the command, which codex and pi cannot apply, denies instead
-func shape(harness string, d decision) decision {
-	if harness == "claude" {
+func shape(from harness, d decision) decision {
+	if from == harnessClaude {
 		return d
 	}
 	if len(d.updated) > 0 {
 		return deny(cmp.Or(d.unapplied, "A guard check rewrote this call's input, which this harness cannot apply."))
 	}
-	if harness == "codex" {
+	if from == harnessCodex {
 		if d.kind == asked {
 			return deny(d.reason + " Codex cannot ask for approval, so this was denied. Tell the user what to run.")
 		}
@@ -220,17 +232,14 @@ func runPost(h *hook, checks []postCheck, stderr io.Writer) int {
 	rc := 0
 	for _, c := range checks {
 		var msg string
-		var code int
-		if err := safely(func() { msg, code = c.run(h) }); err != nil {
+		if err := safely(func() { msg = c.run(h) }); err != nil {
 			fmt.Fprintf(stderr, "The guard check %s failed: %v.\n", c.name, err)
 			rc = 1
 			continue
 		}
 		if msg != "" {
 			fmt.Fprint(stderr, msg)
-		}
-		if code != 0 {
-			rc = code
+			rc = 2
 		}
 	}
 	return rc
@@ -250,16 +259,12 @@ func writeDecision(w io.Writer, h *hook, d decision) {
 	}
 	if (d.command != nil || len(d.updated) > 0) && h != nil {
 		s.UpdatedInput = map[string]json.RawMessage{}
-		for k, v := range h.toolInput {
-			s.UpdatedInput[k] = v
-		}
+		maps.Copy(s.UpdatedInput, h.toolInput)
 		if d.command != nil {
 			cmd, _ := json.Marshal(*d.command)
 			s.UpdatedInput["command"] = cmd
 		}
-		for k, v := range d.updated {
-			s.UpdatedInput[k] = v
-		}
+		maps.Copy(s.UpdatedInput, d.updated)
 	}
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)

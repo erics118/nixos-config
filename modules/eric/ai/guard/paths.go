@@ -6,15 +6,12 @@ import (
 	"agent-guard/internal/workspace"
 )
 
-// the shared steps of the checks about where a path leads through symlinks
-
-// approvedRoots are where nix-managed links point, under home with its own links resolved
+// where nix-managed links point
 func approvedRoots() []string {
 	home := workspace.Home()
 	return []string{home + "/nixos-config", home + "/nixos-config-private", home + "/.config"}
 }
 
-// leavesManaged is where p lands when a link along it leads outside the approved roots, or ""
 func leavesManaged(p string) string {
 	if real := throughLink(p); real != "" && !workspace.Under(real, approvedRoots()...) {
 		return real
@@ -29,7 +26,7 @@ func leavesReason(real string) string {
 // root-owned macOS system links, trusted as if written by their real path
 var systemAliases = []string{"/tmp", "/var", "/etc"}
 
-// throughLink is where p lands when a link along its existing part leads elsewhere, or "" when none does
+// throughLink is where p lands when a link along its existing part leads elsewhere, or ""
 func throughLink(p string) string {
 	lexical := filepath.Clean(p)
 	for _, a := range systemAliases {

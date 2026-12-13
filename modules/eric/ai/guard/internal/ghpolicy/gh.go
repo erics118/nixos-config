@@ -279,7 +279,6 @@ func classified(path string) bool {
 	return kind || when
 }
 
-// showsToken reports a gh command that prints the auth token
 func showsToken(r cli.Result) cli.Match {
 	if r.Is("gh", "auth", "token") == cli.Yes {
 		return cli.Yes
@@ -290,23 +289,19 @@ func showsToken(r cli.Result) cli.Match {
 	return cli.No
 }
 
-// Verdict is the policy's answer for one gh command
 type Verdict int
 
 const (
 	// Reads changes nothing on GitHub or in gh's own setup, or only prints help
 	Reads Verdict = iota
-	// ShowsToken prints the auth token
 	ShowsToken
 	// Unresolved is a command the spec cannot place: a flag before the subcommand may take it as its value
 	Unresolved
-	// WritesAPI is a gh api call that may write
 	WritesAPI
 	// Writes is any other command, one this policy has not classified included
 	Writes
 )
 
-// Judge is the policy's verdict on a gh command
 func Judge(r cli.Result) Verdict {
 	switch {
 	case r.Help():
@@ -323,7 +318,6 @@ func Judge(r cli.Result) Verdict {
 	return Writes
 }
 
-// Resolve reads gh's words against the gh spec
 func Resolve(argv []string) cli.Result { return cli.Resolve(specs.GH, argv) }
 
 // DiscardsWork reports gh pr checkout --force, which runs git reset --hard onto the pr head

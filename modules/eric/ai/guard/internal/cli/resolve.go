@@ -1,9 +1,12 @@
 package cli
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 )
+
+var EnvWord = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 
 // Match is a yes, a no, or a maybe, when the words do not settle it. the checks fail closed by one rule:
 // what makes a command dangerous needs only to be Possible, and what makes it safe must be Yes
@@ -20,7 +23,7 @@ func (m Match) Possible() bool { return m != No }
 
 // Opt is one option as the words give it
 type Opt struct {
-	// Option is the spec's option, or nil for one the spec does not list
+	// Option is the spec's option, or nil for one the spec does not list. a partial spec guesses one instead
 	Option *Option
 	// Name is the option as written. for an unknown short option it is the rest of its cluster,
 	// whose letters may be values
@@ -30,6 +33,8 @@ type Opt struct {
 	Word, Last int
 	// AfterUnknown marks an option after an unknown one, which may have taken it as its value
 	AfterUnknown bool
+	// Guessed marks a flag a partial spec does not list, whose Option holds only its name as written
+	Guessed bool
 }
 
 // Is reports an option the spec knows by any of names
@@ -39,7 +44,7 @@ func (o Opt) Is(names ...string) bool {
 
 // Result is a command's words read by its program's spec
 type Result struct {
-	// Words is the command as resolved, the program first
+	// Words is argv, the program first
 	Words []string
 	// Path is the program and the subcommands the words name, as the spec spells them
 	Path []string
@@ -61,8 +66,8 @@ type Result struct {
 // Resolve reads argv, the program and its words, by root
 func Resolve(root *Spec, argv []string) Result { return resolve(root, argv, false) }
 
-// ResolveGreedy reads argv as Resolve does, except that an unknown option before a command's first operand takes
-// the next word, where options stop at that operand. a wrapper checks this reading too, since the option may take one
+// ResolveGreedy reads argv as Resolve does, except that an option the spec does not list takes the next word,
+// where options stop at the first operand. a wrapper checks this reading too, since the option may take one
 func ResolveGreedy(root *Spec, argv []string) Result { return resolve(root, argv, true) }
 
 func resolve(root *Spec, argv []string, greedy bool) Result {
@@ -82,7 +87,7 @@ func resolve(root *Spec, argv []string, greedy bool) Result {
 			r.Pathspecs = argv[i+1:]
 			return done()
 		}
-		if len(w) > 1 && w[0] == '-' {
+		if len(w) > 1 && (w[0] == '-' || (node.Plus && w[0] == '+')) {
 			leading := node.Sub != nil && r.Resolved
 			var known bool
 			from := len(r.Opts)
@@ -97,6 +102,9 @@ func resolve(root *Spec, argv []string, greedy bool) Result {
 					r.Resolved = false
 				}
 			}
+			continue
+		}
+		if node.Env && !node.Interspersed && EnvWord.MatchString(w) {
 			continue
 		}
 		if node.Sub != nil && r.Resolved {
@@ -124,14 +132,24 @@ func (r *Result) operands(argv []string, from, to int) {
 	}
 }
 
-// option reads the option at argv[i] and returns the index of its last word, and whether the spec knows it.
-// takeNext makes an unknown option take the next word, as cobra reads one before the subcommand
+// option returns the index of the option's last word, and whether the spec knows it.
+// a partial spec reads an unlisted option as a flag named as written, so it knows every option
 func (r *Result) option(scope []*Spec, argv []string, i int, afterUnknown, takeNext bool) (int, bool) {
 	w, start := argv[i], i
+	partial := scope[len(scope)-1].Partial
 	add := func(o *Option, name string, values ...string) {
 		r.Opts = append(r.Opts, Opt{Option: o, Name: name, Values: values, Word: start, AfterUnknown: afterUnknown})
 	}
-	// the value words after argv[i]
+	guess := func(name string, values ...string) {
+		add(&Option{Names: []string{name}}, name, values...)
+		r.Opts[len(r.Opts)-1].Guessed = true
+	}
+	next := func() {
+		if takeNext && i+1 < len(argv) {
+			r.Opts[len(r.Opts)-1].Values = []string{argv[i+1]}
+			i++
+		}
+	}
 	take := func(o *Option) []string {
 		if o.Attached || o.Arity == 0 {
 			return nil
@@ -140,13 +158,6 @@ func (r *Result) option(scope []*Spec, argv []string, i int, afterUnknown, takeN
 		values := argv[i+1 : end+1]
 		i = end
 		return values
-	}
-	unknownNext := func(name string) {
-		add(nil, name)
-		if takeNext && i+1 < len(argv) {
-			r.Opts[len(r.Opts)-1].Values = []string{argv[i+1]}
-			i++
-		}
 	}
 	// a single-dash word option such as find's -exec
 	if o := find(scope, w); o != nil && !strings.HasPrefix(w, "--") && len(w) > 2 {
@@ -157,11 +168,17 @@ func (r *Result) option(scope []*Spec, argv []string, i int, afterUnknown, takeN
 		name, value, attached := strings.Cut(w, "=")
 		o := find(scope, name)
 		switch {
+		case o == nil && partial && attached:
+			guess(name, value)
+		case o == nil && partial:
+			guess(name)
+			next()
 		case o == nil && attached:
 			add(nil, name, value)
 			return i, false
 		case o == nil:
-			unknownNext(name)
+			add(nil, name)
+			next()
 			return i, false
 		case attached:
 			add(o, name, value)
@@ -171,12 +188,20 @@ func (r *Result) option(scope []*Spec, argv []string, i int, afterUnknown, takeN
 		return i, true
 	}
 	for j := 1; j < len(w); j++ {
-		name := "-" + w[j:j+1]
+		name := w[:1] + w[j:j+1]
 		o := find(scope, name)
+		if o == nil && partial {
+			guess(name)
+			if j == len(w)-1 {
+				next()
+			}
+			continue
+		}
 		if o == nil {
 			// the rest of the cluster may be this option's value, so it is kept as written.
-			// or its letters are flags and the last takes the next word, which unknownNext reads where it may
-			unknownNext("-" + w[j:])
+			// or its letters are flags and the last takes the next word, which next reads where it may
+			add(nil, w[:1]+w[j:])
+			next()
 			return i, false
 		}
 		if o.Arity == 0 {
@@ -195,8 +220,8 @@ func (r *Result) option(scope []*Spec, argv []string, i int, afterUnknown, takeN
 
 // find is the option named name: the innermost spec's own options, then each outer spec's inherited ones
 func find(scope []*Spec, name string) *Option {
-	for k := len(scope) - 1; k >= 0; k-- {
-		opts := scope[k].Options
+	for k, s := range slices.Backward(scope) {
+		opts := s.Options
 		for i := range opts {
 			if (k == len(scope)-1 || opts[i].Inherited) && slices.Contains(opts[i].Names, name) {
 				return &opts[i]
@@ -225,7 +250,6 @@ func (r Result) Under(path ...string) Match {
 	return r.Is(path...)
 }
 
-// Has reports whether the words give any of the options names, by any of its names
 func (r Result) Has(names ...string) Match {
 	_, m := r.Value(names...)
 	return m
@@ -272,11 +296,26 @@ func (r Result) Value(names ...string) (string, Match) {
 	return "", No
 }
 
+// Values is every value of the options named, in order, for an option such as sed's -e that adds up
+func (r Result) Values(names ...string) []string {
+	var out []string
+	for _, o := range r.own() {
+		if o.Is(names...) {
+			out = append(out, o.Values...)
+		}
+	}
+	return out
+}
+
+// Unsure reports an option the words may give in a form the spec cannot read, such as a prefix of a long name,
+// whose value is then unknown even beside a plain one
+func (r Result) Unsure(names ...string) bool { return r.mayBe(names) }
+
 // mayBe reports an unknown option that may be one of names: a prefix of a long name where prefixes are read,
-// or a short cluster that holds one of the letters
+// or a short cluster that holds one of the letters. a long option a partial spec guessed may be a prefix too
 func (r Result) mayBe(names []string) bool {
 	for _, o := range r.own() {
-		if o.Option != nil {
+		if o.Option != nil && !(o.Guessed && strings.HasPrefix(o.Name, "--")) {
 			continue
 		}
 		for _, n := range names {
@@ -293,7 +332,6 @@ func (r Result) mayBe(names []string) bool {
 	return false
 }
 
-// Unknown is the options the spec does not list
 func (r Result) Unknown() []Opt {
 	return slices.DeleteFunc(slices.Clone(r.Opts), func(o Opt) bool { return o.Option != nil })
 }

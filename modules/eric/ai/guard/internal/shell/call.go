@@ -2,6 +2,7 @@ package shell
 
 import (
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -10,10 +11,20 @@ import (
 	"agent-guard/internal/cli"
 )
 
-// Program is the command's name, without its directory or a nix run flake prefix
+// Program is the command's name, without its directory or a nix run flake prefix, lowercased where the filesystem
+// finds a program under any case: a path anywhere, and a bare name on macOS
 func (c Call) Program() string { return program(At(c.Argv, 0)) }
 
 func program(w string) string {
+	t := exactName(w)
+	if strings.Contains(w, "/") || runtime.GOOS == "darwin" {
+		t = strings.ToLower(t)
+	}
+	return t
+}
+
+// exactName is the name as written, which a shell builtin or function must match, since zsh looks those up by case
+func exactName(w string) string {
 	t := Base(w)
 	return t[strings.LastIndex(t, "#")+1:]
 }
@@ -25,8 +36,7 @@ func (c Call) Args() []string {
 	return c.Argv[1:]
 }
 
-// Parsed is the call's words read by its own program's options
-func (c Call) Parsed() Args { return ParseArgs(c.Program(), c.Args()) }
+func (c Call) Parsed() cli.Result { return ParseArgs(c.Program(), c.Args()) }
 
 var fdNumber = regexp.MustCompile(`^([0-9]+|-)$`)
 
@@ -34,7 +44,6 @@ var fdNumber = regexp.MustCompile(`^([0-9]+|-)$`)
 var writeRedirs = []syntax.RedirOperator{syntax.RdrOut, syntax.AppOut, syntax.RdrClob, syntax.AppClob, syntax.RdrAll,
 	syntax.RdrAllClob, syntax.AppAll, syntax.AppAllClob, syntax.RdrInOut}
 
-// Streams lists the files a redirect or tee writes
 func (c Call) Streams() []string {
 	var out []string
 	for _, t := range c.streams() {
@@ -43,13 +52,12 @@ func (c Call) Streams() []string {
 	return out
 }
 
-// streams is where the call's output goes: its write redirects, which carry alt (the empty-var world),
-// and tee's file operands, which do not
+// write redirects carry alt (the empty-var world), and tee's file operands do not
 func (c Call) streams() []Target {
 	var out []Target
 	for _, r := range c.Redirs {
 		if slices.Contains(writeRedirs, r.Op) || (r.Op == syntax.DplOut && !fdNumber.MatchString(r.Word)) {
-			out = append(out, Target{Word: r.Word, Alt: r.Alt})
+			out = append(out, Target{Word: r.Word, Alt: r.Alt, SafeName: r.SafeName})
 		}
 	}
 	if c.Program() == "tee" {
@@ -60,12 +68,12 @@ func (c Call) streams() []Target {
 	return out
 }
 
-// a Target is a path a call writes
 type Target struct {
-	// Word is the path as written
 	Word string
-	// Alt is a redirect target's empty-var (cd-failed) rendering, checked alongside word; "" when there is none
+	// Alt is a redirect target's empty-var (cd-failed) rendering, checked alongside word, or "" when there is none
 	Alt string
+	// SafeName is a redirect's Redir.SafeName, and false for every other target
+	SafeName bool
 	// Into lists the sources a copy writes into word under their own names, when word is a folder
 	Into []string
 	// Folder marks a word the call always treats as a folder, as cp -t does
@@ -76,9 +84,6 @@ type Target struct {
 
 var copiers = []string{"cp", "mv", "install", "rsync", "ln"}
 
-// Targets lists the paths the call writes: redirects and tee, the destination of cp, mv, install, rsync, or ln,
-// dd's of=, the output option of sort, tree, uniq, or git diff and log, the files an in-place sed or perl or truncate
-// changes, the files an awk, sed, or interpreter script writes, and what mkdir, touch, install -d, or git worktree add creates
 func (c Call) Targets() []Target {
 	out := c.streams()
 	add := func(creates bool, words ...string) {
@@ -90,13 +95,24 @@ func (c Call) Targets() []Target {
 	switch t := c.Program(); {
 	case c.inPlaceEdit():
 		add(false, c.inPlaceFiles()...)
+		// sed -i still runs the program, whose w commands write their own files
+		if t == "sed" {
+			add(false, programWrites(c).files...)
+		}
 	case t == "truncate":
 		add(false, p.Operands...)
-	case t == "mkdir" || t == "touch" || (t == "install" && p.Has("-d", "--directory")):
+	case t == "mkdir" || t == "touch" || (t == "install" && p.Has("-d", "--directory") == cli.Yes):
 		add(true, p.Operands...)
 	case slices.Contains(copiers, t):
 		// rsync's -t keeps times, so only the others name a target folder with it
-		if dir, ok := p.Value("-t", "--target-directory"); ok && t != "rsync" {
+		dir, m := "", cli.No
+		if t != "rsync" {
+			dir, m = value(p, "-t", "--target-directory")
+		}
+		// an option that may be -t in a form the guard cannot read, such as --target, may take any word as the folder
+		if m == cli.Maybe {
+			out = append(out, Target{Word: Unknown})
+		} else if m == cli.Yes {
 			out = append(out, Target{Word: dir, Into: p.Operands, Folder: true})
 		} else if t == "ln" && len(p.Operands) == 1 {
 			out = append(out, Target{Word: ".", Into: p.Operands, Folder: true})
@@ -110,11 +126,20 @@ func (c Call) Targets() []Target {
 			}
 		}
 	case t == "sort" || t == "tree":
-		if f, ok := p.Value("-o", "--output"); ok {
+		if f, m := value(p, "-o", "--output"); m == cli.Yes {
 			add(false, f)
+		} else if m == cli.Maybe {
+			add(false, Unknown)
 		}
 	case t == "uniq" && len(p.Operands) > 1:
 		add(false, p.Operands[1])
+	case t == "find":
+		args := c.Args()
+		for i, a := range args {
+			if slices.Contains([]string{"-fprint", "-fprint0", "-fprintf", "-fls"}, a) {
+				add(false, At(args, i+1))
+			}
+		}
 	case t == "awk" || t == "sed":
 		add(false, programWrites(c).files...)
 	case Interpreter(t) != "":
@@ -128,7 +153,6 @@ func (c Call) Targets() []Target {
 	return out
 }
 
-// GitOutput is the file a git diff, log, show, or whatchanged writes with --output, and whether it may write one
 func GitOutput(r cli.Result) (string, cli.Match) {
 	if !slices.Contains([]string{"diff", "log", "show", "whatchanged"}, At(GitSub(r), 0)) {
 		return "", cli.No
@@ -149,37 +173,37 @@ func (c Call) ScriptText() string {
 	return strings.Join(parts, "\n")
 }
 
-// WritesFiles reports a script with a write call in python, node, ruby, or perl
 func WritesFiles(c Call) bool { return LineMatch(scriptWrite, c.ScriptText()) }
 
-// inPlaceEdit reports sed or perl editing its files in place
 func (c Call) inPlaceEdit() bool {
 	t := c.Program()
-	return (t == "sed" || t == "perl") && c.Parsed().Has("-i", "--in-place")
+	return (t == "sed" || t == "perl") && c.Parsed().Has("-i", "--in-place").Possible()
 }
 
-// inPlaceFiles is what an in-place sed or perl edits: its operands, past the script,
-// which -e or -f names or which sed otherwise takes as its first operand
+// sed takes its script as the first operand unless -e or -f names it
 func (c Call) inPlaceFiles() []string {
 	p := c.Parsed()
 	files := p.Operands
-	if c.Program() == "sed" && !p.Has("-e", "-f", "--expression", "--file") && len(files) > 0 {
+	if c.Program() == "sed" && p.Has("-e", "-f", "--expression", "--file") == cli.No && len(files) > 0 {
 		files = files[1:]
 	}
 	return files
 }
 
-// awkSedText is the awk or sed program text: what -e gives, else the first operand. a program from a file with -f
-// is not read, as no script file is
-func (c Call) awkSedText() string {
+// awkSedText is the program, each -e in turn, and false when an option the guard cannot read, such as a prefix of
+// --expression, may give it. a program from a file with -f is not read, as no script file is
+func (c Call) awkSedText() (string, bool) {
 	p := c.Parsed()
-	if e, ok := p.Value("-e", "--expression"); ok {
-		return e
+	expr := []string{"-e", "--expression"}
+	if _, m := value(p, expr...); m == cli.Maybe {
+		return "", false
+	} else if m == cli.Yes {
+		return strings.Join(p.Values(expr...), "\n"), true
 	}
-	if p.Has("-f", "--file") {
-		return ""
+	if p.Has("-f", "--file") == cli.Yes {
+		return "", true
 	}
-	return At(p.Operands, 0)
+	return At(p.Operands, 0), true
 }
 
 var (
@@ -190,10 +214,143 @@ var (
 	awkStr = regexp.MustCompile(`"(?:\\.|[^"\\])*"`)
 	// an awk regex literal: a /.../ where an expression starts, so a / after a value reads as division
 	awkRegex = regexp.MustCompile(`(?:^|[~(,{;!&|])\s*/(?:\\.|[^/\\\n])*/`)
-	// sed's w and W commands and the w flag of s write the file named to the end of the line, and e runs a command
-	sedWrite = regexp.MustCompile(`(?m)(?:^|[;{}])\s*(?:[0-9$]+|/[^/]*/)?\s*[wW]\s+([^;}\n]+)|s/(?:\\.|[^\\/])*/(?:\\.|[^\\/])*/[gpiImM0-9]*w\s*([^;}\n]+)`)
-	sedRuns  = regexp.MustCompile(`(?m)(?:^|[;{}])\s*(?:[0-9$]+|/[^/]*/)?\s*e(\s|;|$)|s/(?:\\.|[^\\/])*/(?:\\.|[^\\/])*/[gpiImM0-9]*e`)
 )
+
+// sedEffects reads a sed program command by command, past each address, and returns the files its w and W commands
+// and s's w flag write, to the end of the line. runs reports an e command or s flag, an r or R, which read a file
+// the guard does not follow, or anything it cannot read, such as an unknown command or an unclosed regex
+func sedEffects(text string) (files []string, runs bool) {
+	i := 0
+	eol := func() string {
+		j := strings.IndexByte(text[i:], '\n')
+		if j < 0 {
+			j = len(text) - i
+		}
+		s := text[i : i+j]
+		i += j
+		return s
+	}
+	// delimited skips a part that ends at d, past escapes, and reports whether it closed
+	delimited := func(d byte) bool {
+		for ; i < len(text); i++ {
+			switch text[i] {
+			case '\\':
+				i++
+			case d:
+				i++
+				return true
+			}
+		}
+		return false
+	}
+	spaces := func() {
+		for i < len(text) && (text[i] == ' ' || text[i] == '\t') {
+			i++
+		}
+	}
+	address := func() bool {
+		switch {
+		case i < len(text) && text[i] == '/':
+			i++
+			if !delimited('/') {
+				return false
+			}
+		case i+1 < len(text) && text[i] == '\\':
+			d := text[i+1]
+			i += 2
+			if !delimited(d) {
+				return false
+			}
+		default:
+			for i < len(text) && strings.IndexByte("0123456789$+~", text[i]) >= 0 {
+				i++
+			}
+			return true
+		}
+		for i < len(text) && (text[i] == 'I' || text[i] == 'M') {
+			i++
+		}
+		return true
+	}
+	for i < len(text) {
+		if c := text[i]; strings.IndexByte(" \t\n;{}", c) >= 0 {
+			i++
+			continue
+		} else if c == '#' {
+			eol()
+			continue
+		}
+		if !address() {
+			return files, true
+		}
+		spaces()
+		if i < len(text) && text[i] == ',' {
+			i++
+			spaces()
+			if !address() {
+				return files, true
+			}
+		}
+		spaces()
+		for i < len(text) && (text[i] == '!' || text[i] == ' ') {
+			i++
+		}
+		if i >= len(text) {
+			break
+		}
+		cmd := text[i]
+		i++
+		switch cmd {
+		case '{', '}', ';', '\n', 'd', 'D', 'g', 'G', 'h', 'H', 'n', 'N', 'p', 'P', 'x', '=', 'z', 'F', 'q', 'Q', 'l', 'L':
+			for i < len(text) && text[i] >= '0' && text[i] <= '9' {
+				i++
+			}
+		case 'a', 'i', 'c':
+			// the text runs to the end of the line, and on past each line that ends in a backslash
+			for line := eol(); strings.HasSuffix(line, `\`) && i < len(text); line = eol() {
+				i++
+			}
+		case 'b', 't', 'T', ':', 'v':
+			for i < len(text) && text[i] != ';' && text[i] != '\n' {
+				i++
+			}
+		case 'w', 'W':
+			spaces()
+			files = append(files, strings.TrimSpace(eol()))
+		case 'y', 's':
+			if i >= len(text) || text[i] == '\\' || text[i] == '\n' {
+				return files, true
+			}
+			d := text[i]
+			i++
+			// the pattern, then the replacement or the target letters
+			for range 2 {
+				if !delimited(d) {
+					return files, true
+				}
+			}
+			if cmd == 'y' {
+				continue
+			}
+			for i < len(text) && strings.IndexByte("gpiImM0123456789", text[i]) >= 0 {
+				i++
+			}
+			switch {
+			case i < len(text) && text[i] == 'e':
+				return files, true
+			case i < len(text) && text[i] == 'w':
+				i++
+				spaces()
+				files = append(files, strings.TrimSpace(eol()))
+			case i < len(text) && strings.IndexByte(" \t\n;}", text[i]) < 0:
+				return files, true
+			}
+		default:
+			return files, true
+		}
+	}
+	return files, false
+}
 
 // a programWrite is what an awk or sed program writes. runs marks one that runs a command or writes to a file
 // it names by an expression, which the guard cannot see
@@ -203,12 +360,19 @@ type programWrite struct {
 }
 
 func programWrites(c Call) programWrite {
-	text := c.awkSedText()
-	var w programWrite
+	text, known := c.awkSedText()
+	w := programWrite{runs: !known}
 	switch c.Program() {
 	case "awk":
+		// gawk's -e, --source, -i, and -l bring in code the guard cannot read, so only these options are safe
+		for _, o := range c.Parsed().Opts {
+			if !o.Is("-F", "-v", "-f", "--field-separator", "--assign", "--file") {
+				w.runs = true
+				return w
+			}
+		}
 		text = maskAwkStrings(text)
-		w.runs = awkRuns.MatchString(text)
+		w.runs = w.runs || awkRuns.MatchString(text)
 		for _, m := range awkOutput.FindAllStringSubmatch(text, -1) {
 			if strings.HasPrefix(m[1], "|") || !strings.HasPrefix(m[2], `"`) {
 				w.runs = true
@@ -217,10 +381,8 @@ func programWrites(c Call) programWrite {
 			}
 		}
 	case "sed":
-		w.runs = sedRuns.MatchString(text)
-		for _, m := range sedWrite.FindAllStringSubmatch(text, -1) {
-			w.files = append(w.files, strings.TrimSpace(m[1]+m[2]))
-		}
+		files, runs := sedEffects(text)
+		w.files, w.runs = files, w.runs || runs
 	}
 	return w
 }
@@ -277,12 +439,4 @@ func scriptWrites(text string) []string {
 		paths[i] = strings.TrimLeft(p, "+<> ")
 	}
 	return paths
-}
-
-// Dirs is where the call may run: its dir when known, else what a branch could have left. empty when unknown
-func (c Call) Dirs() []string {
-	if c.Dir != "" {
-		return []string{c.Dir}
-	}
-	return c.Maybe
 }

@@ -53,9 +53,10 @@ with_prompt() {
 
 agent=${1-}
 shift || true
-# pi reads anything after -- as the prompt, even text that starts with a dash
+# both read anything after -- as the prompt, even text that starts with a dash.
+# claude parses its arguments with Commander, where -- ends the options
 case $agent in
-claude) fresh="claude${CLAUDE_EFFORT:+ --effort $CLAUDE_EFFORT}" sep="" ;;
+claude) fresh="claude${CLAUDE_EFFORT:+ --effort $CLAUDE_EFFORT}" sep=" --" ;;
 pi) fresh="pi" sep=" --" ;;
 *) die "unknown agent '$agent', use 'claude' or 'pi'" ;;
 esac
@@ -67,7 +68,7 @@ case $mode in
 fork)
   if [[ $agent == claude ]]; then
     [[ -n ${CLAUDE_CODE_SESSION_ID-} ]] || die "claude fork needs CLAUDE_CODE_SESSION_ID, which claude sets"
-    fork="claude --resume $CLAUDE_CODE_SESSION_ID --fork-session"
+    fork="$fresh --resume $CLAUDE_CODE_SESSION_ID --fork-session"
   else
     (($#)) || die "pi fork needs the branched session file"
     printf -v fork 'pi --session %q' "$1"

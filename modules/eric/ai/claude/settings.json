@@ -87,7 +87,6 @@
       "Bash(gh issue view *)",
       "Bash(gh issue list *)",
       "Bash(gh repo view *)",
-      "Bash(tmux -L *)",
       "Bash(ntfy pub *)",
       "Bash(sketchybar --set apple *)"
     ],
@@ -95,6 +94,9 @@
       "EnterPlanMode",
       "ExitPlanMode",
       "SendUserFile"
+    ],
+    "ask": [
+      "mcp__claude_ai_Todoist__delete-object"
     ],
     "defaultMode": "auto"
   },
@@ -163,8 +165,13 @@
           },
           {
             "type": "command",
-            "command": "bash -c 'm=$(jq -r \".hooks[][].hooks[].command\" \"$HOME/.claude/settings.json\" | grep -o \"\\$HOME/\\.agents/hooks/[^\\\" ]*\" | sort -u | while read -r p; do f=$HOME${p#\\$HOME}; [ -x \"$f\" ] || printf \"%s \" \"$f\"; done); [ -z \"$m\" ] || jq -n --arg m \"guard hooks missing, so they do not run: $m\" \"{systemMessage:\\$m,hookSpecificOutput:{hookEventName:\\\"SessionStart\\\",additionalContext:\\$m}}\"'"
-          },
+            "command": "bash -c 'm=$(jq -r \".hooks[][].hooks[].command\" \"$HOME/.claude/settings.json\" | grep -o \"\\$HOME/\\.agents/hooks/[^\\\" ]*\" | sort -u | while read -r p; do f=$HOME${p#\\$HOME}; [ -x \"$f\" ] || printf \"%s \" \"$f\"; done); [ -z \"$m\" ] || jq -n --arg m \"hook scripts missing, so they do not run: $m\" \"{systemMessage:\\$m,hookSpecificOutput:{hookEventName:\\\"SessionStart\\\",additionalContext:\\$m}}\"'"
+          }
+        ]
+      },
+      {
+        "matcher": "startup|clear",
+        "hooks": [
           {
             "type": "command",
             "command": "\"$HOME/.agents/hooks/reminders.sh\""
@@ -186,6 +193,15 @@
             "type": "command",
             "command": "/bin/sh -c 'command -v rexume >/dev/null || exit 0; exec rexume report claude'",
             "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$HOME/.agents/hooks/skills-after-compact.sh\""
           }
         ]
       }
@@ -228,15 +244,20 @@
     }
   },
   "feedbackDrafts": "off",
-  "effortLevel": "medium",
+  "effortLevel": "high",
   "modelSettings": {
     "claude-opus-5-5": {
-      "autoCompactWindow": 800000
+      "autoCompactWindow": 800000,
+      "effortLevel": "high"
     }
   },
   "advisorModel": "fable",
   "promptSuggestionEnabled": false,
   "tui": "fullscreen",
+  "voice": {
+    "enabled": true,
+    "mode": "hold"
+  },
   "skipDangerousModePermissionPrompt": true,
   "skipWorkflowUsageWarning": true,
   "theme": "custom:catppuccin-mocha",
@@ -254,9 +275,5 @@
       "In /Users/eric/dev/resume, running the applying-to-jobs CLI (node .../applying-to-jobs/src/cli.ts) to submit job applications (submit, apply --submit, batch --submit) is authorized when the user asked in this session to submit them, and so is reading the receipt folders it writes."
     ]
   },
-  "voiceEnabled": true,
-  "voice": {
-    "enabled": true,
-    "mode": "hold"
-  }
+  "voiceEnabled": true
 }

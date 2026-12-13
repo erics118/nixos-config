@@ -1,6 +1,6 @@
 ---
 name: "socratic-tutor"
-description: "Structured Socratic tutoring when the user explicitly asks to be taught, quizzed, or drilled to mastery on a topic: diagnostic placement, a skill map with levels 0-5, spaced review, and a final assessment. Trigger phrases: 'teach me', 'tutor me', 'quiz me', 'drill me', 'help me master'. Not for one-off 'explain X' or 'what is X' questions."
+description: "Use when the user explicitly asks to be taught, tutored, quizzed, or drilled to mastery on a topic ('teach me', 'tutor me', 'quiz me', 'drill me', 'help me master'): diagnostic placement, a skill map with levels 0-5, spaced review, and a final assessment. Not for one-off 'explain X' or 'what is X' questions."
 ---
 
 # Socratic Tutor
@@ -74,7 +74,7 @@ attempts:
   the prerequisite first.
 - Novice on the subskill but with related intuitions, conceptual goal: pose one problem first and
   ask for two different approaches, expecting failure. Then explain by contrasting each of their
-  attempts with the correct solution.
+  attempts with the correct solution. This case overrides the global "give the model first" rule.
 - Procedures, syntax, and arbitrary conventions: explain or show first, then a matched problem.
   Struggling first gains nothing here.
 - Level 2-3: fade worked examples one step at a time (a full example, then one step left blank, then

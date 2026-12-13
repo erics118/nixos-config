@@ -3,34 +3,41 @@ package main
 import (
 	"regexp"
 	"slices"
+	"strings"
 
 	"agent-guard/internal/cli"
 	"agent-guard/internal/shell"
 )
 
-// gate agent commits on `git config eric-agent.commit`: off (default), ask, branch (not main or master), or on.
-// an eric-agent-scratch- branch is the agent's own, so commits that move only it need no setting
+// gate agent commits on `git config eric-agent.commit`: off (default), ask, on, or branch, which allows only commands
+// that move the checked-out branch, not main or master. commits that move only an eric-agent-scratch- branch need no
+// setting. branch mode and that exemption read HEAD first, so a call before the commit that can move HEAD there denies
 func blockAgentCommit(h *hook) decision {
 	if d := h.configOverride(); d.kind != allow {
 		return d
 	}
-	repos, d := h.gateRepos(commits)
+	deleted := h.deletedBranches()
+	repos, moved, d := h.gateRepos(func(r cli.Result, s string) bool { return commits(r, s) || recreates(r, deleted) })
 	if d.kind != allow {
 		return d
 	}
-	// a command that moves only the checked-out branch needs no setting on an eric-agent-scratch- branch,
-	// the agent's own throwaway branch
 	for dir, cmds := range repos {
-		if !slices.ContainsFunc(cmds, movesOther) && onAgentScratchBranch(dir) {
-			delete(repos, dir)
+		if slices.ContainsFunc(cmds, movesOther) || !onAgentScratchBranch(dir) {
+			continue
 		}
+		if moved[dir] {
+			return deny(headMovedMsg)
+		}
+		delete(repos, dir)
 	}
 	branchMode := func(dir string, cmds []cli.Result) decision {
+		if moved[dir] {
+			return deny(headMovedMsg)
+		}
 		if slices.ContainsFunc(cmds, movesOther) {
 			return deny("This command can move a branch other than the checked-out one, which agent commits on a feature branch do not allow in this repo. Tell the user what to run.")
 		}
-		switch currentBranch(dir) {
-		case "main", "master", "":
+		if b := currentBranch(dir); b == "" || isMainBranch(b) {
 			return deny("Agent commits are allowed only on a feature branch in this repo. Create one, or tell the user the work is ready.")
 		}
 		return decision{}
@@ -40,8 +47,36 @@ func blockAgentCommit(h *hook) decision {
 		"Agent commits need approval in this repo. Approve this commit, or deny it and commit yourself.")
 }
 
-// a refspec whose destination, after the colon, is a local branch: refs/heads/<name> or a bare name
-var localRefspec = regexp.MustCompile(`:(refs/heads/|[^/]*$)`)
+// a refspec whose destination, after the colon, is a local branch: refs/heads/<name>, heads/<name>, or a bare name
+var localRefspec = regexp.MustCompile(`:(refs/heads/|heads/|[^/]*$)`)
+
+// deletedBranches is the names a git branch -d or -D in the command deletes
+func (h *hook) deletedBranches() []string {
+	var out []string
+	for _, c := range h.calls {
+		if r, ok := c.Git(); ok && r.Is("git", "branch") != cli.No && r.Has("-d", "-D", "--delete").Possible() {
+			out = append(out, r.Operands...)
+		}
+	}
+	return out
+}
+
+// recreates reports a git branch that creates main, master, or a branch the command deletes, which moves that name
+// to a new commit as a force-move would
+func recreates(r cli.Result, deleted []string) bool {
+	if r.Is("git", "branch") != cli.Yes || r.Has("-d", "-D", "--delete").Possible() || len(r.Operands) == 0 {
+		return false
+	}
+	name := r.Operands[0]
+	return isMainBranch(name) || slices.Contains(deleted, name)
+}
+
+// pullsLocal reports a pull from . or a path, which can fast-forward onto any local branch, as a merge would
+func pullsLocal(r cli.Result) bool {
+	from := shell.At(r.Operands, 0)
+	return from == "." || strings.HasPrefix(from, "/") || strings.HasPrefix(from, "./") || strings.HasPrefix(from, "../") ||
+		strings.HasPrefix(from, "~") || strings.HasPrefix(from, "file:")
+}
 
 // movesLocalBranch reports a fetch or pull that writes a local branch through a refspec such as feat:main.
 // the first operand is the remote, and the rest are refspecs
@@ -57,11 +92,14 @@ func movesBranch(r cli.Result) bool {
 
 func movesOther(r cli.Result) bool { return !headOnly(r) }
 
-// commits reports a git command that may make a commit or move a branch. pull commits unless it only fast-forwards,
-// and commit-tree is left out, since it only writes an object that update-ref and the like must still move a branch onto
+// commits reports a git command that may make a commit or move a branch. pull commits unless it only fast-forwards
+// from a remote, and commit-tree is left out, since it only writes an object that update-ref and the like must still
+// move a branch onto. worktree add -B and symbolic-ref on a branch move one too
 func commits(r cli.Result, s string) bool {
 	makes := slices.Contains([]string{"commit", "update-ref", "merge", "revert", "cherry-pick", "am", "rebase", "subtree", "fast-import"}, s) ||
-		(s == "pull" && r.Has("--ff-only") != cli.Yes) || ((s == "pull" || s == "fetch") && movesLocalBranch(r)) || movesBranch(r)
+		(s == "pull" && (r.Has("--ff-only") != cli.Yes || pullsLocal(r))) || ((s == "pull" || s == "fetch") && movesLocalBranch(r)) ||
+		movesBranch(r) || (r.Is("git", "worktree", "add") != cli.No && r.Has("-B").Possible()) ||
+		(s == "symbolic-ref" && len(r.Operands) > 1 && r.Operands[0] != "HEAD")
 	backsOut := slices.Contains([]string{"merge", "revert", "cherry-pick", "am", "rebase"}, s) && backOutOnly(r)
 	return makes && !backsOut && !(s == "commit" && gitDryRun(r) == cli.Yes) && noCommit(r) != cli.Yes
 }
@@ -71,7 +109,6 @@ func backOutOnly(r cli.Result) bool {
 	return len(shell.SubOpts(r)) == 1 && len(r.Operands) == 0 && r.Has("--abort", "--quit", "--edit-todo", "--show-current-patch") == cli.Yes
 }
 
-// noCommit reports a cherry-pick or revert that only applies its change to the index and working tree
 func noCommit(r cli.Result) cli.Match {
 	if r.Is("git", "cherry-pick") != cli.Yes && r.Is("git", "revert") != cli.Yes {
 		return cli.No

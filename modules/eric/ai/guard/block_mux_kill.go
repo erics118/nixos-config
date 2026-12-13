@@ -1,6 +1,7 @@
 package main
 
 import (
+	"agent-guard/internal/cli"
 	"agent-guard/internal/shell"
 	"regexp"
 	"slices"
@@ -15,9 +16,8 @@ var (
 	userSocket = regexp.MustCompile(`(^|/)tmux-[0-9]+/`)
 	// matches pane.close, client.tab.close, session.close, confirm_close, and confirm_close_tab
 	rexCloseAction = regexp.MustCompile(`(^|[._])close(_tab)?$`)
-	// api methods that destroy, close, or stop
-	rexAPIKill = regexp.MustCompile(`\.(destroy|kill|stop|close\w*)$`)
-	rexLuaKill = regexp.MustCompile(`(?i)destroy|close|stop|kill`)
+	rexAPIKill     = regexp.MustCompile(`\.(destroy|kill|stop|close\w*)$`)
+	rexLuaKill     = regexp.MustCompile(`(?i)destroy|close|stop|kill`)
 )
 
 // block kills on the user's tmux or rex server. a private tmux -L or -S server, or a rex server on a
@@ -31,17 +31,14 @@ func blockMuxKill(h *hook) decision {
 	return decision{}
 }
 
-// killsMuxCall reports a call that kills a session, pane, or server on the user's tmux or rex
 func killsMuxCall(c shell.Call) bool {
 	a := c.Args()
-	// a tmux or rex --help/--version invocation prints and kills nothing
 	if shell.Info(c.Argv) && (c.Program() == "tmux" || c.Program() == "rex") {
 		return false
 	}
 	switch c.Program() {
 	case "tmux":
-		return !tmuxPrivate(c.Argv) && (slices.ContainsFunc(a, tmuxKill.MatchString) ||
-			(slices.ContainsFunc(a, tmuxRespawn.MatchString) && slices.Contains(a, "-k")))
+		return !tmuxPrivate(c.Argv) && (slices.ContainsFunc(a, tmuxKill.MatchString) || respawnKills(a))
 	case "rex":
 		return rexKills(a)
 	case "pkill", "killall":
@@ -57,7 +54,7 @@ func killsMuxCall(c shell.Call) bool {
 // a server named by a socket path stays the agent's, unless it is the user's own socket
 func rexKills(a []string) bool {
 	p := shell.ParseArgs("rex", a)
-	if server, ok := p.Value("-S", "--server"); ok && rexPrivateServer(server) {
+	if server, m := p.Value("-S", "--server"); m == cli.Yes && rexPrivateServer(server) {
 		return false
 	}
 	words := p.Operands
@@ -74,7 +71,7 @@ func rexKills(a []string) bool {
 		return shell.At(words, 1) == "call" && rexAPIKill.MatchString(shell.At(words, 2))
 	// do runs an action, Lua given with -e, or a Lua file or - for standard input, which the guard does not read
 	case "do":
-		if lua, ok := p.Value("-e", "--eval"); ok {
+		if lua, m := p.Value("-e", "--eval"); m == cli.Yes {
 			return rexLuaKill.MatchString(lua)
 		}
 		act := shell.At(words, 1)
@@ -94,20 +91,29 @@ func rexPrivateServer(s string) bool {
 	return (strings.HasPrefix(s, "unix://") || strings.HasPrefix(s, "/")) && !strings.Contains(s, "rex/server.sock")
 }
 
+// -k is read past each respawn word, since tmux chains commands with ;
+func respawnKills(a []string) bool {
+	for i, w := range a {
+		if tmuxRespawn.MatchString(w) && shell.ParseArgs("tmux respawn-pane", a[i+1:]).Has("-k").Possible() {
+			return true
+		}
+	}
+	return false
+}
+
 // tmuxPrivate reports a tmux server of the agent's own: -L with a name other than default,
 // or -S with a socket outside the user's tmux folder and not named by a variable
 func tmuxPrivate(a []string) bool {
 	global := shell.LeadingArgs("tmux", a[1:])
-	if name, ok := global.Value("-L"); ok {
+	if name, m := global.Value("-L"); m == cli.Yes {
 		return name != "default"
 	}
-	if socket, ok := global.Value("-S"); ok {
+	if socket, m := global.Value("-S"); m == cli.Yes {
 		return !strings.Contains(socket, "$") && !userSocket.MatchString(socket)
 	}
 	return false
 }
 
-// killsMux reports a pkill, killall, or pgrep whose patterns match tmux or rex
 func killsMux(c shell.Call) bool {
 	return slices.ContainsFunc(c.Parsed().Operands, func(p string) bool { return killsName(p, "tmux") || killsName(p, "rex") })
 }

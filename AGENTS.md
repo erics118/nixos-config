@@ -9,3 +9,4 @@
 - Prefer a declarative nix-darwin or home-manager module (a launchd agent, a nix package) over imperative setup or a hand-cloned repo
 - When a nix-managed symlink replaces an existing config dir, move the old one to `<dir>.bak`, never delete it. Only the user removes the `.bak`
 - Scripts that run only on the user's machines can use zsh-isms. Keep POSIX `sh` for CI, containers, and anything distributed
+- In the agent stack (`modules/eric/ai/`), Claude is the first-party harness. Codex and pi support is best effort: it can lag or break, and that is fine. Don't flag, fix, or test for Codex or pi parity unless asked

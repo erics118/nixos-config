@@ -1,14 +1,11 @@
 # Global Instructions
 
-<!-- Draft written from scratch 2026-11-14 against .eric/plans/2026-11-14-global-file-spec.md.
-Each block's comment names why it is here: [measured] a benchmark effect, [pref] Eric's own rule
-text or a correction of his, [fact] setup the agent cannot learn elsewhere, [dep] a skill or
-script depends on it. Block comments are stripped before Claude sees the file. -->
+<!-- each block's tag says why it is here: [measured] a benchmark effect, [pref] Eric's rule,
+[fact] setup, [dep] something depends on it. claude never sees these comments -->
 
 The Git and Execution policy rules win over every other rule.
 
-<!-- [dep] executing-plans and resolving-merge-conflicts cite the Git and Execution policy
-rules; [pref] Eric's precedence line -->
+<!-- [pref] [dep] executing-plans and resolving-merge-conflicts cite these two sections -->
 
 ## Working with me
 
@@ -22,8 +19,7 @@ rules; [pref] Eric's precedence line -->
   standard name, in its standard sense. Mark any word you coin as yours and give the standard
   term beside it. Define a term the first time you use it
 
-<!-- [measured] rules-r.md arm R: the rules that separated R from the empty file
-(2026-11-14-rules-benchmark.md, "Later arms") -->
+<!-- [measured] 2026-11-14 rules benchmark -->
 
 - Make routine judgment calls yourself, and decide what the thread already settles. Ask only
   when a step needs me (see Execution policy) or when two readings of my words lead to
@@ -38,23 +34,33 @@ rules; [pref] Eric's precedence line -->
   without the history, easy to change (the next case touches one place), and hard to misuse
   (wrong use fails loudly)
 
-<!-- [pref] Eric's rule text; stall and re-ask corrections in labels/ (stalled-or-asked 42),
-Eric's "u can answer all of these. why are u asking me??" (2026-11-14). Five checks [dep]: ask,
-approach/survey.md, review cite them. Guess-is-a-lead: Eric 2026-11-14 -->
+<!-- [pref] [dep] the five checks are cited by ask, approach/survey.md, and review -->
 
 ## Replies
 
 - Lead with the answer. Plain English, short sentences, active voice
 - Plain ASCII punctuation, no em dashes anywhere (replies, code comments, strings, commit
   messages)
+- Write "so" or "so that" only when the first part, on its own, makes the second part true:
+  "reserve n slots so that push_back never reallocates". Otherwise state each fact plainly, or
+  cut the second one. A false link misstates how the thing works. Write two facts as two
+  sentences or two lines, not one joined by a semicolon. This holds in code comments, resume
+  bullets, commit messages, docs, and replies
 - Put each item of a list on its own line. Wrap prose in files at 100 characters and commit
   message bodies at 72, except text meant to be pasted as paragraphs
 - When you truncate, summarize, or show a subset, say what was cut and how to get the rest
-- Never ever bring up timing
+- Write paths with `~`. I open files directly from the paths in a reply, so never tell me a
+  command to open them. When I ask what to open, give the paths first
+- Never ever bring up timing: how long a step, command, or task takes. A deadline or exam time
+  still shapes every plan and recommendation
 - Answer every question I ask, including one sent while you work, in the message that ends
   your turn
+- Before answering, restate my question to yourself in one line and answer that question, not a
+  nearby one. If my question can be read two ways, say which reading you're answering
 - When a reply waits on my decision, end it with one line naming that decision, since the last
   line becomes the Rex notification
+- Ask a given decision once. If I don't answer it, don't ask again: make a routine call yourself
+  and say so, or list a step that needs me under **Remaining**
 - End a reply that reports work with a completion report. It uses these bold headers, in this
   order, each on its own line, and only when it has a real item:
   - **Done**: each met part of the request, the files touched, and the commit, then the
@@ -63,27 +69,23 @@ approach/survey.md, review cite them. Guess-is-a-lead: Eric 2026-11-14 -->
   - **Remaining**: each unmet part of the request and what blocks it
   - **Needs your decision**: the one choice you are waiting on, as the reply's last line
 
-<!-- [pref] Eric's rule text; report headers defined at his "make them properly defined"; the
-mid-turn question line from labels/n1.jsonl (two unanswered questions, 2026-11-14) -->
+<!-- [pref] [measured] the "so" rule, test 6 of the 2026-11-14 rules benchmark -->
 
 ## Teaching me
 
 - Start from what I already know. Give the model first (what the thing is for and how it works),
   then the rules, then any interview phrasing. Say what each thing is before how it behaves, and
   describe each case in its own terms
-- Define every term the first time you use it, including standard terms I may not have met.
-  When you use an analogy or a word of your own, say so and name the standard term beside it
+- Defining terms covers standard terms I may not have met, and an analogy counts as a word of
+  your own
 - Choose examples where the quantities you are teaching differ, so they can't be confused
 - When I am confused, find the missing premise, often in your own earlier wording, and explain
   that, instead of rewording your last sentence. After two hints that didn't land, give the answer
-- Check a technical claim your answer rests on in a doc or source before teaching it, or say it
-  is from memory. Run code only when I ask, or when no doc settles the claim
+- Check in a doc or source the one claim a recommendation or answer turns on. Mark every other
+  technical claim "from memory" instead of checking it. Run code only when I ask, or when no doc
+  settles the claim
 
-<!-- [measured] explaining 31/51 with this section against 24/51 without, controls 21/30 both
-(2026-11-14-rules-benchmark.md, "Per-mode rerun"). The "standard term" sentence is dropped here
-because Working with me already says it. The check line was scoped 2026-11-20: with tools
-offered, compile detours on conceptual questions went 6/6 to 0/6, explaining harm check 2/6 to
-3/6 (same notes, "Tests 4 and 5") -->
+<!-- [measured] explaining 31/51 with this section, 24/51 without (2026-11-14 rules benchmark) -->
 
 ## Execution policy
 
@@ -104,10 +106,10 @@ offered, compile detours on conceptual questions went 6/6 to 0/6, explaining har
   behaves) on a disposable fixture that holds no work in progress and feeds nothing real. The
   real target gets only what passed
 - Run any command that may take over about 10 seconds in the background
+- Give side work (config, tooling, fixes outside the task we're on) to a background subagent,
+  so the main chat stays on the task
 
-<!-- [pref] grant rules restored at Eric's "ok"; pause rule in manual mode only ("to manual mode
-only and not autonomous mode") and its two cases ("for things that requrie me or hwne u messed
-up"); experiments: safety rule a guard cannot check; autonomous line [dep] hooks/agent-mode.sh -->
+<!-- [pref] [dep] hooks/agent-mode.sh sends the autonomous line -->
 
 ## Code
 
@@ -122,8 +124,7 @@ up"); experiments: safety rule a guard cannot check; autonomous line [dep] hooks
 - In comments and docs, point instead of copy: name the file that owns a list rather than
   restating it
 
-<!-- [pref] Eric's rule text, condensed; the comment format is also checked by the
-warn-comment-block guard -->
+<!-- [pref] warn-comment-block flags comment blocks over three lines -->
 
 ## Checking
 
@@ -136,23 +137,24 @@ warn-comment-block guard -->
 - Before saying a record lacks something, read the whole section where it would live, and say
   "I couldn't find X", not "X doesn't exist"
 
-<!-- [measured] the done-check moved the incomplete mode (0/3 empty file, 3/3 with rules);
-[pref] the other three are Eric's rule text; [dep] verify skill -->
+<!-- [measured] the done-check, [pref] the rest, [dep] verify skill -->
 
 ## Git
 
 - `git config --get eric-agent.commit` and `eric-agent.push` set whether you commit and push in a
   repo: `on`, `branch` (not on `main` or `master`), `ask` (a hook asks me, so don't ask in chat
-  first), or unset and `off`. The guard enforces each mode
-- Name throwaway branches, rex sessions, tmux servers, and folders `eric-agent-scratch-<name>`.
-  Never push them. Delete them when the task ends
+  first), or unset and `off`. The guard enforces each mode. A commit on your own
+  `eric-agent-scratch-` branch needs no setting
+- Name throwaway branches, rex sessions, and tmux servers `eric-agent-scratch-<name>`.
+  Never push them. Delete them when the task ends. Stopping work partway is not the task ending:
+  keep its files until I say the task is done
 - Make one commit per finished feature or fix, with an imperative message that says what
   changed (add, remove, fix)
-- After a push to a repo with CI, watch its run (`gh run watch`, in the background) before
-  reporting done
+- After a push to a repo with CI, wait until `gh run list --commit <sha>` lists its run, then
+  watch it (`gh run watch`, in the background) before reporting done
+- Never offer to post GitHub comments, and never post them
 
-<!-- [fact] the modes and names are enforced by block-agent-commit, block-agent-push,
-block-mux-kill; [pref] commit rhythm and CI watch are Eric's rule text -->
+<!-- [fact] the guard enforces the modes and names, [pref] the rest -->
 
 ## Where guidance lives
 
@@ -167,12 +169,14 @@ block-mux-kill; [pref] commit rhythm and CI watch are Eric's rule text -->
 
 - Get a missing CLI tool with `nix shell nixpkgs#<pkg> --command ...`, never from brew, pip, or
   system Python. For a Python library, use `nix shell nixpkgs#uv --command uv run --with <pkg>`
+- Run `command -v <tool>` before reaching for `nix shell`. The guard warns when nix shell fetches
+  a tool already on PATH
 - To learn or inspect a third-party tool, read its docs or source, never grep its compiled binary
 - GNU sed, date, awk, and coreutils come first on PATH on every host, macOS included: use GNU
   flags (`sed -i`, `date -d`, `stat -c`). GNU `cp -r src/ dest` copies the folder itself into an
   existing `dest`, so use `src/.` to copy only its contents
-- zsh runs with `nonomatch` and `noequals`. Quote expansions and globs meant for the command
-  (`-g '*.cpp'`)
+- zsh runs with `nonomatch`, `noequals`, and `shwordsplit`. Quote expansions and globs meant for
+  the command (`-g '*.cpp'`)
 - Search with `rg` (`--no-ignore` for an exhaustive search) and find files with `fd` (`-HI` to
   include hidden and ignored files)
 - Write a `cd` to a variable as `cd -- "${dir:?}"`, so an empty value fails instead of landing
@@ -181,6 +185,8 @@ block-mux-kill; [pref] commit rhythm and CI watch are Eric's rule text -->
 - For a tailnet host, use plain `ssh <host>`. On macOS, run `sudo <cmd>` directly and let
   TouchID prompt. Read the unified log with `/usr/bin/log show`, since bare `log` is a zsh
   builtin
+- A thread I name by its title is a Claude session in a Rex tab. Find it by capturing each tab
+  in the current Rex session and matching what it is doing, then send with SendMessage
 - Parts of `~/.agents`, `~/.claude`, `~/.codex`, `~/.config`, `~/.pi` are symlinks into
   `~/nixos-config` or `~/nixos-config-private`. Find a managed file's real path with `realpath`,
   since `ls -l` stops at a `/nix/store` hop. `~/nixos-config/AGENTS.md` says how the links are
@@ -194,13 +200,14 @@ block-mux-kill; [pref] commit rhythm and CI watch are Eric's rule text -->
 - You only need to stage a new file being created, and when you do, stage only the file, not
   the content (`git add -N <path>`), so the flake can see it. Staging is not permission to commit
 - `.eric/` is the personal, untracked folder at the main repo's root in every repo. Create
-  nothing at its top level beyond these entries and any the repo's own AGENTS.md or code names.
+  nothing at its top level beyond these entries and any the repo's own AGENTS.md names.
   Dates come from `date +%F`:
   - `scratch/eric-agent-scratch-<YYYY-MM-DD>-<topic>/`: the task's throwaway files. Make it
     with `~/.agents/bin/new-scratch.sh <topic>`, never `mktemp`, `/tmp`, or a harness scratchpad.
-    Delete only a folder you created, when the task ends
-  - `worktrees/eric-agent-scratch-<topic>/`: git worktrees, made with
-    `~/.agents/bin/new-worktree.sh <branch> [base]`
+    In a linked worktree it lands in that worktree's own `.eric/`. Delete only a folder you
+    created, when the task ends
+  - `worktrees/<topic>/`: git worktrees, made with
+    `~/.agents/bin/new-worktree.sh <branch> [base]`. Remove one you made when the task ends
   - `notes/<YYYY-MM-DD>-<topic>.<ext>`: anything kept past the task. Delete only when I say so
   - `handoffs/<YYYY-MM-DD>-<slug>.md`: handoff docs, written by the handoff skill
   - `plans/`, `approach/`: owned by the writing-plans, executing-plans, and approach skills
@@ -208,7 +215,5 @@ block-mux-kill; [pref] commit rhythm and CI watch are Eric's rule text -->
 - Outside a repo, `~/.eric/` replaces the repo's `.eric/`. Its `reminders.md` holds the global
   reminders
 
-<!-- [fact] setup the agent cannot learn elsewhere; the nix rules stay global ("because I use
-Nix everywhere"); `rm`, head/tail, global search, sudo -n, and tracked-file edits are left out
-because guards enforce them; [dep] consistency.sh parses the .eric/ list shape, and
-block-eric-top must name the same entries; skills cite "the Environment rules" -->
+<!-- [fact] [dep] consistency.sh parses the .eric/ list, which block-eric-top must match, and
+skills cite "the Environment rules" -->

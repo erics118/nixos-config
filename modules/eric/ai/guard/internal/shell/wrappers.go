@@ -1,7 +1,7 @@
 package shell
 
 import (
-	"regexp"
+	"cmp"
 	"slices"
 	"strings"
 
@@ -21,17 +21,13 @@ func callsOf(c Call) []Call {
 		out[0].Wrapper = true
 		inner := c.behind(n)
 		if d, moved := wrapperDir(c.Argv, c.Dir); moved {
-			inner.Dir, inner.Moved = d, true
-			if d != "" {
-				inner.Maybe = nil
-			}
+			inner.moveTo(d)
 		}
 		if g := wrapperLen(c.Argv, true); g > 0 && g != n {
 			alt := c.behind(g)
-			alt.Dir, alt.Maybe, alt.Moved = inner.Dir, inner.Maybe, inner.Moved
+			alt.Loc = inner.Loc.clone()
 			out = append(out, alt)
 		}
-		// a find at the end of the chain splits into its actions
 		if findActions(inner.Argv) != nil {
 			found = callsOf(inner)
 		} else {
@@ -40,6 +36,9 @@ func callsOf(c Call) []Call {
 	}
 	if xargsHides(c.Argv) {
 		out[0].Hidden = hiddenInput
+	}
+	if n := wrapperStep(c.Argv, false); n > 0 && abbrevValue(c.Argv[:n]) {
+		out[0].Hidden = hiddenOpt
 	}
 	if runnerHidden(c.Argv) {
 		out[0].Hidden = hiddenRunner
@@ -50,7 +49,6 @@ func callsOf(c Call) []Call {
 	return append(out, found...)
 }
 
-// findCalls is a find as written and each command its -exec, -execdir, -ok, or -okdir actions run
 func findCalls(c Call, acts [][2]int) []Call {
 	out := []Call{c}
 	out[0].Wrapper = true
@@ -64,16 +62,20 @@ func findCalls(c Call, acts [][2]int) []Call {
 		}
 		// -execdir and -okdir run in each match's directory
 		if d := c.Argv[a[0]-1]; d == "-execdir" || d == "-okdir" {
-			inner.Dir, inner.Maybe, inner.Moved = "", nil, true
+			inner.moveTo("")
 		}
-		out = append(out, callsOf(inner)...)
+		calls := callsOf(inner)
+		// find puts each match where it finds {}, so a program word that holds one runs a program the match names
+		if strings.Contains(At(inner.Argv, 0), "{}") {
+			calls[0].Hidden = hiddenFind
+		}
+		out = append(out, calls...)
 	}
 	return out
 }
 
-// findActions is the word range of each command a find runs: from after -exec and the like to its ; or {} +
 func findActions(a []string) [][2]int {
-	if Base(At(a, 0)) != "find" {
+	if program(At(a, 0)) != "find" {
 		return nil
 	}
 	var acts [][2]int
@@ -96,7 +98,7 @@ func findActions(a []string) [][2]int {
 
 // runnerHidden reports a runner given a global option its spec does not know, so the guard cannot tell what it runs
 func runnerHidden(a []string) bool {
-	s := specs.Runners[Base(At(a, 0))]
+	s := specs.Runners[program(At(a, 0))]
 	if s == nil {
 		return false
 	}
@@ -104,21 +106,20 @@ func runnerHidden(a []string) bool {
 	return !r.Resolved && len(r.Unknown()) > 0
 }
 
-// behind is the call the first n words wrap, with the wrappers' NAME=value words in its env
 func (c Call) behind(n int) Call {
 	inner := c
 	inner.Argv, inner.dyn, inner.prefix = c.Argv[n:], c.dyn[n:], slices.Concat(c.prefix, c.Argv[:n])
 	if c.Spans != nil {
 		inner.Spans = c.Spans[n:]
 	}
-	inner.Env = slices.Concat(c.Env, slices.DeleteFunc(slices.Clone(c.Argv[1:n]), func(w string) bool { return !envWord.MatchString(w) }))
+	inner.Env = slices.Concat(c.Env, slices.DeleteFunc(slices.Clone(c.Argv[1:n]), func(w string) bool { return !cli.EnvWord.MatchString(w) }))
 	return inner.nixRunArgs()
 }
 
 // nixRunArgs drops the -- that ends nix run's own options, which nix keeps from the installable it runs
 func (c Call) nixRunArgs() Call {
 	i := len(c.prefix) - 1
-	for i >= 0 && Base(c.prefix[i]) != "nix" {
+	for i >= 0 && program(c.prefix[i]) != "nix" {
 		i--
 	}
 	k := slices.Index(c.Argv, "--")
@@ -133,12 +134,11 @@ func (c Call) nixRunArgs() Call {
 	return c
 }
 
-var envWord = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
-
 // xargsHides reports an xargs whose input becomes code: the command a bare wrapper or eval takes from the input,
-// or a -I replace string in the program name or a script
+// or a replace string in the program name or a script. -i and a bare --replace mean {}, and a replace option
+// the guard cannot read, such as --repl, hides it too
 func xargsHides(a []string) bool {
-	if Base(At(a, 0)) != "xargs" {
+	if program(At(a, 0)) != "xargs" {
 		return false
 	}
 	n := wrapperStep(a, false)
@@ -149,17 +149,32 @@ func xargsHides(a []string) bool {
 	if m := wrapperStep(inner, false); m >= len(inner) || (program(inner[0]) == "eval" && len(inner) == 1) {
 		return true
 	}
-	replace, ok := LeadingArgs("xargs", a[1:n]).Value("-I", "-J", "--replace")
-	if !ok || replace == "" {
+	replace, m := value(LeadingArgs("xargs", a[1:n]), "-I", "-J", "-i", "--replace")
+	switch {
+	case m == cli.Maybe:
+		return true
+	case m == cli.No:
 		return false
+	case replace == "":
+		replace = "{}"
 	}
 	s, _ := scriptOf(inner)
 	return strings.Contains(inner[0], replace) || strings.Contains(s, replace)
 }
 
+// abbrevValue reports a wrapper option the guard may read only as a prefix of one of the wrapper's value options,
+// as env --uns for --unset, which may take the next word, so neither reading shows where the command starts
+func abbrevValue(a []string) bool {
+	name := program(At(a, 0))
+	var names []string
+	for _, o := range valueOpts[cmp.Or(sameOpts[name], name)] {
+		names = append(names, o.Names...)
+	}
+	return LeadingArgs(name, a[1:]).Unsure(names...)
+}
+
 func Base(s string) string { return s[strings.LastIndex(s, "/")+1:] }
 
-// At is a[i], or "" past the end
 func At(a []string, i int) string {
 	if i < len(a) {
 		return a[i]
@@ -167,7 +182,6 @@ func At(a []string, i int) string {
 	return ""
 }
 
-// afterWord is the index after the first of words in a, or 0
 func afterWord(a []string, words ...string) int {
 	for i, w := range a {
 		if slices.Contains(words, w) {
@@ -177,12 +191,20 @@ func afterWord(a []string, words ...string) int {
 	return 0
 }
 
-// NixCommand is the nix subcommand and the words after it, past any global options
 func NixCommand(a []string) []string {
 	return LeadingArgs("nix", a[min(1, len(a)):]).Operands
 }
 
-// wrapperLen is how many leading words are wrappers around the real command
+// NixShelled reports a call that runs behind nix shell, which fetches packages onto PATH first
+func (c Call) NixShelled() bool {
+	for i, w := range c.prefix {
+		if program(w) == "nix" && At(NixCommand(c.prefix[i:]), 0) == "shell" {
+			return true
+		}
+	}
+	return false
+}
+
 func wrapperLen(a []string, greedy bool) int {
 	if n := wrapperStep(a, greedy); n > 0 && n < len(a) {
 		// a find runs several commands, so callsOf splits it instead
@@ -203,15 +225,16 @@ func wrapperDir(a []string, dir string) (string, bool) {
 		if n <= 0 || n >= len(a) {
 			return dir, moved
 		}
-		lead := LeadingArgs(Base(a[0]), a[1:n])
-		switch Base(a[0]) {
-		case "env":
-			if v, ok := lead.Value("-C", "--chdir"); ok {
+		name := program(a[0])
+		lead := LeadingArgs(name, a[1:n])
+		switch name {
+		// a -C or -D the guard may not read, such as --chd, moves to a directory it cannot tell
+		case "env", "sudo":
+			flag := map[string]string{"env": "-C", "sudo": "-D"}[name]
+			if v, m := value(lead, flag, "--chdir"); m == cli.Yes {
 				dir, moved = ResolveIn(dir, v), true
-			}
-		case "sudo":
-			if v, ok := lead.Value("-D", "--chdir"); ok {
-				dir, moved = ResolveIn(dir, v), true
+			} else if m == cli.Maybe {
+				return "", true
 			}
 		case "find":
 			if slices.Contains(a[1:n], "-execdir") || slices.Contains(a[1:n], "-okdir") {
@@ -222,24 +245,27 @@ func wrapperDir(a []string, dir string) (string, bool) {
 	}
 }
 
-// wrapperStep is how many leading words the first wrapper and its options take, or 0.
 // greedy reads a wrapper option the table does not list as one that takes a value
 func wrapperStep(a []string, greedy bool) int {
 	if len(a) == 0 {
 		return 0
 	}
-	c := Base(a[0])
-	lead := readArgs(c, a[1:], true, greedy)
-	end := 1 + lead.End
+	c := program(a[0])
+	read := LeadingArgs
+	if greedy {
+		read = GreedyArgs
+	}
+	lead := read(c, a[1:])
+	end := lead.End
 	switch {
-	case c == "command" && lead.Has("-v", "-V"):
+	case c == "command" && lead.Has("-v", "-V") == cli.Yes:
 	case slices.Contains(wrappers, c):
 		return end
 	// a lock file or a duration comes before the command
 	case c == "flock" || c == "timeout" || c == "gtimeout":
 		return end + 1
 	// BSD script runs its command after the output file. script -c takes it as a script instead
-	case c == "script" && !ParseArgs("script", a[1:]).Has("-c", "--command"):
+	case c == "script" && ParseArgs("script", a[1:]).Has("-c", "--command") != cli.Yes:
 		return end + 1
 	// zsh's - runs its command as a login shell would
 	case c == "-":
@@ -267,7 +293,7 @@ func wrapperStep(a []string, greedy bool) int {
 			}
 		// the installable runs as a command named after the part past the #
 		case "run":
-			if j := 1 + LeadingArgs("nix", sub[1:]).End; j < len(sub) {
+			if j := LeadingArgs("nix", sub[1:]).End; j < len(sub) {
 				return k + j
 			}
 		}
@@ -282,6 +308,8 @@ var wrappers = []string{"env", "exec", "doas", "ionice", "caffeinate", "stdbuf",
 	"command", "builtin", "nohup", "time", "noglob", "nocorrect", "chronic", "unbuffer", "coproc", "uvx", "npx", "bunx"}
 
 var shells = []string{"sh", "bash", "zsh", "dash", "ksh", "mksh", "oksh", "yash"}
+
+func IsShell(p string) bool { return slices.Contains(shells, p) }
 
 // these shells take a syntax the parser cannot read
 var foreignShells = []string{"csh", "tcsh", "fish"}

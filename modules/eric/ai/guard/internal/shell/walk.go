@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -29,54 +30,56 @@ type shellVar struct {
 	// which is checked under both the literal and the empty value
 	maybeEmpty bool
 	exported   bool
+	// slashFree marks a loop variable over plain words with no /, glob, or .., whose value is unknown but never
+	// moves a file name out of its folder
+	slashFree bool
 }
 
-// state is what the walk knows about the shell before a command runs
 type state struct {
-	// dir is the working directory, or "" when the walk cannot tell
-	dir string
-	// maybe lists the directories a branch could have left the shell in, when dir is ""
-	maybe []string
-	// moved marks a dir that a cd in this command changed
-	moved bool
-	// mayBeHome marks a cd to a bare $var or $(...), which goes to $HOME when it expands to nothing
-	mayBeHome bool
-	// piped marks commands that read the output of the command before a pipe
+	Loc
 	piped bool
-	// pipe numbers the pipeline the commands are part of, or is 0 outside one
-	pipe int
+	pipe  int
 	// prev is the directory before the last cd, for cd -
 	prev  string
 	stack []string
 	// stackLost marks a pushd stack a branch may have changed
 	stackLost bool
-	// cdpath is the directories a cdpath or CDPATH assignment lets a relative cd land in
-	cdpath []string
-	vars   map[string]shellVar
-	funcs  map[string]*syntax.Stmt
+	cdpath    []string
+	vars      map[string]shellVar
+	funcs     map[string]*syntax.Stmt
+	// shadowed names a command the command redefined through zsh's functions or aliases arrays or the alias builtin,
+	// whose code the walk does not see. shadowAll marks a redefinition under a name it cannot tell
+	shadowed  map[string]bool
+	shadowAll bool
+	// ifs marks a changed IFS, which splits an unquoted expansion where the walk does not
+	ifs bool
 }
 
 func newState(dir string) *state {
-	return &state{dir: dir, vars: map[string]shellVar{}, funcs: map[string]*syntax.Stmt{}}
+	return &state{Loc: Loc{Dir: dir}, vars: map[string]shellVar{}, funcs: map[string]*syntax.Stmt{}, shadowed: map[string]bool{}}
 }
 
 func (s *state) clone() *state {
 	c := *s
-	c.maybe = slices.Clone(s.maybe)
+	c.Loc = s.Loc.clone()
 	c.stack = slices.Clone(s.stack)
 	c.cdpath = slices.Clone(s.cdpath)
 	c.vars = maps.Clone(s.vars)
 	c.funcs = maps.Clone(s.funcs)
+	c.shadowed = maps.Clone(s.shadowed)
 	return &c
 }
 
-// child is the state a new shell starts in, which sees only exported variables
-func (s *state) child(dir string) *state {
-	c := newState(dir)
-	c.moved, c.mayBeHome = s.moved, s.mayBeHome
-	if dir == "" {
-		c.maybe = slices.Clone(s.maybe)
+// forget marks each variable named as set to a value the walk cannot see
+func (s *state) forget(names ...string) {
+	for _, n := range names {
+		s.vars[n] = shellVar{exported: s.vars[n].exported}
 	}
+}
+
+func (s *state) child(loc Loc) *state {
+	c := newState("")
+	c.Loc = loc.clone()
 	for k, v := range s.vars {
 		if v.exported {
 			c.vars[k] = v
@@ -88,22 +91,14 @@ func (s *state) child(dir string) *state {
 	return c
 }
 
-// dirs is where the shell may be: dir when known, else what a branch could have left
-func (s *state) dirs() []string {
-	if s.dir != "" {
-		return []string{s.dir}
-	}
-	return s.maybe
-}
-
 // merge folds in a branch that may or may not run, so whatever it changed becomes unknown
 func (s *state) merge(branch *state) {
-	if s.dir == "" || branch.dir != s.dir || branch.mayBeHome != s.mayBeHome {
-		maybe := slices.Concat(s.dirs(), branch.dirs())
+	if s.Dir == "" || branch.Dir != s.Dir || branch.MayBeHome != s.MayBeHome {
+		maybe := slices.Concat(s.Dirs(), branch.Dirs())
 		slices.Sort(maybe)
-		s.dir, s.maybe = "", slices.Compact(maybe)
-		s.moved = s.moved || branch.moved
-		s.mayBeHome = s.mayBeHome || branch.mayBeHome
+		s.Dir, s.Maybe = "", slices.Compact(maybe)
+		s.Moved = s.Moved || branch.Moved
+		s.MayBeHome = s.MayBeHome || branch.MayBeHome
 	}
 	if branch.prev != s.prev {
 		s.prev = ""
@@ -130,16 +125,20 @@ func (s *state) merge(branch *state) {
 		}
 	}
 	maps.Copy(s.funcs, branch.funcs)
+	maps.Copy(s.shadowed, branch.shadowed)
+	s.shadowAll = s.shadowAll || branch.shadowAll
+	s.ifs = s.ifs || branch.ifs
 }
 
 func (s *state) setDir(d string) {
-	s.prev, s.dir, s.maybe, s.moved, s.mayBeHome = s.dir, d, nil, true, false
+	s.prev = s.Dir
+	s.moveTo(d)
+	// a cd clears it even to an unknown dir: a relative cd from $HOME, such as cd sub, no longer searches all of it
+	s.MayBeHome = false
 }
 
-// cdTo moves to p, relative to every directory the shell may be in or a cdpath entry offers.
-// a glob lands in whichever directory it matches
 func (s *state) cdTo(p string) {
-	bases := s.dirs()
+	bases := s.Dirs()
 	if len(bases) == 0 {
 		bases = []string{""}
 	}
@@ -163,7 +162,7 @@ func (s *state) cdTo(p string) {
 		return
 	}
 	s.setDir("")
-	s.maybe = to
+	s.Maybe = to
 }
 
 // ResolveIn expands a leading ~, ~user, $HOME, or $PWD and joins a relative path onto dir.
@@ -181,8 +180,11 @@ func ResolveIn(dir, p string) string {
 	case strings.HasPrefix(p, "~-") || strings.HasPrefix(p, "~$"):
 		return ""
 	case strings.HasPrefix(p, "~"):
-		// ~user is that user's home, a sibling of this one
+		// ~user is that user's home, a sibling of this one, unless zsh reads it as a variable holding a path
 		user, rest, _ := strings.Cut(p[1:], "/")
+		if strings.HasPrefix(os.Getenv(user), "/") {
+			return ""
+		}
 		p = filepath.Join(filepath.Dir(home), user, rest)
 	case strings.HasPrefix(p, "$HOME"):
 		p = home + p[len("$HOME"):]
@@ -213,11 +215,13 @@ func ResolveIn(dir, p string) string {
 
 var cdFlags = regexp.MustCompile(`^-[LPe@qs]+$`)
 
-// apply records what a cd, pushd, popd, unset, or variable-reading builtin does to the shell
+// apply runs a builtin's effect on the shell. zsh finds a builtin only by its exact name, and a path runs a program,
+// which cannot move the shell. chdir is zsh's other name for cd
 func (s *state) apply(c Call) {
 	args := c.Args()
-	switch c.Program() {
-	case "cd", "pushd":
+	name := At(c.Argv, 0)
+	switch name {
+	case "cd", "chdir", "pushd":
 		i := 0
 		for i < len(args) && cdFlags.MatchString(args[i]) {
 			i++
@@ -225,21 +229,21 @@ func (s *state) apply(c Call) {
 		if i < len(args) && args[i] == "--" {
 			i++
 		}
-		top := s.dir
+		top := s.Dir
 		switch rest := args[i:]; {
-		case len(rest) == 0 && c.Program() == "cd":
+		case len(rest) == 0 && name != "pushd":
 			s.setDir(os.Getenv("HOME"))
-		case len(rest) == 1 && rest[0] == "-" && c.Program() == "cd":
+		case len(rest) == 1 && rest[0] == "-" && name != "pushd":
 			s.setDir(s.prev)
 		case len(rest) != 1 || strings.HasPrefix(rest[0], "-") || strings.HasPrefix(rest[0], "+"):
 			s.setDir("")
 		case c.dyn[1+i]:
 			s.setDir("")
-			s.mayBeHome = true
+			s.MayBeHome = true
 		default:
 			s.cdTo(rest[0])
 		}
-		if c.Program() == "pushd" {
+		if name == "pushd" {
 			s.stack = append(s.stack, top)
 		}
 	case "popd":
@@ -253,17 +257,25 @@ func (s *state) apply(c Call) {
 		for _, a := range args {
 			delete(s.vars, a)
 		}
-	// these set the variables they name to values the walk cannot see
-	case "read", "mapfile", "readarray", "getopts", "printf", "print", "vared", "zparseopts":
+	// these set the variables they name to values the walk cannot see, and read and getopts set REPLY and OPTARG too
+	case "read", "mapfile", "readarray", "getopts", "printf", "print", "vared", "zparseopts", "zstyle":
 		for _, a := range args {
-			if v, ok := s.vars[a]; ok {
-				s.vars[a] = shellVar{exported: v.exported}
+			if n, _, _ := strings.Cut(a, "?"); varName.MatchString(n) {
+				s.forget(n)
+			}
+		}
+		s.forget("REPLY", "reply", "OPTARG", "OPTIND")
+	case "alias":
+		for _, a := range args {
+			if n, _, ok := strings.Cut(a, "="); ok {
+				s.shadowed[n] = true
 			}
 		}
 	}
 }
 
-// assign records a variable a bare assignment, export, local, or declare sets
+var varName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
 func (s *state) assign(a *syntax.Assign, export bool) {
 	if a.Name == nil {
 		return
@@ -283,6 +295,19 @@ func (s *state) assign(a *syntax.Assign, export bool) {
 	}
 	s.vars[name] = v
 	switch name {
+	case "IFS":
+		s.ifs = true
+	// zsh's functions and aliases arrays define a function or alias by name
+	case "functions", "aliases", "galiases", "dis_functions", "dis_aliases":
+		key, known := "", false
+		if w, ok := a.Index.(*syntax.Word); ok {
+			key, known = s.literal(w)
+		}
+		if known && key != "" {
+			s.shadowed[key] = true
+		} else {
+			s.shadowAll = true
+		}
 	case "cdpath":
 		s.cdpath = nil
 		if a.Array != nil {
@@ -295,7 +320,6 @@ func (s *state) assign(a *syntax.Assign, export bool) {
 	}
 }
 
-// walker collects every simple command with the state the shell is in when it runs
 type walker struct {
 	calls   []Call
 	visited map[*syntax.CallExpr]bool
@@ -398,7 +422,7 @@ func (w *walker) stmt(s *syntax.Stmt, st *state, depth int) error {
 	case *syntax.CaseClause:
 		return w.caseClause(c, st, depth)
 	case *syntax.WhileClause:
-		return w.loop(st, depth, func(in *state) error {
+		return w.loop(c, st, depth, func(in *state) error {
 			if err := w.stmts(c.Cond, in, depth); err != nil {
 				return err
 			}
@@ -419,10 +443,13 @@ func (w *walker) stmt(s *syntax.Stmt, st *state, depth int) error {
 	branch := st.clone()
 	err := w.inner(s.Cmd, branch, depth)
 	st.merge(branch)
+	// [[ =~ ]] sets the match variables
+	if _, ok := s.Cmd.(*syntax.TestClause); ok {
+		st.forget("MATCH", "match", "MBEGIN", "MEND", "mbegin", "mend", "BASH_REMATCH")
+	}
 	return err
 }
 
-// binary walks a && or || chain, or a pipe
 func (w *walker) binary(c *syntax.BinaryCmd, st *state, depth int) error {
 	switch c.Op {
 	case syntax.AndStmt:
@@ -471,7 +498,6 @@ func plainStmt(s *syntax.Stmt) bool {
 	return !s.Negated && !s.Background && !s.Coprocess && !s.Disown && len(s.Redirs) == 0
 }
 
-// ifClause runs the condition, then one arm, each from the state the condition leaves
 func (w *walker) ifClause(c *syntax.IfClause, st *state, depth int) error {
 	if err := w.stmts(c.Cond, st, depth); err != nil {
 		return err
@@ -491,14 +517,26 @@ func (w *walker) ifClause(c *syntax.IfClause, st *state, depth int) error {
 	return nil
 }
 
-// loop walks a body twice: once as the first pass sees the shell, and once as any later pass might
-func (w *walker) loop(st *state, depth int, body func(*state) error) error {
+// loop walks a body twice: once as the first pass sees the shell, and once as any later pass might, where every
+// variable the loop assigns or the first pass changed may hold any value, since a third pass can carry it further
+func (w *walker) loop(node syntax.Node, st *state, depth int, body func(*state) error) error {
 	first := st.clone()
 	if err := body(first); err != nil {
 		return err
 	}
 	later := st.clone()
 	later.merge(first)
+	syntax.Walk(node, func(n syntax.Node) bool {
+		if a, ok := n.(*syntax.Assign); ok && a.Name != nil {
+			later.forget(a.Name.Value)
+		}
+		return true
+	})
+	for k, v := range first.vars {
+		if st.vars[k] != v {
+			later.forget(k)
+		}
+	}
 	if err := body(later); err != nil {
 		return err
 	}
@@ -543,7 +581,7 @@ func (s *state) redirs(rs []*syntax.Redirect, top bool) []Redir {
 	var out []Redir
 	for _, r := range rs {
 		word, alt := s.maybeWord(r.Word)
-		rd := Redir{Op: r.Op, Word: word, Alt: alt}
+		rd := Redir{Op: r.Op, Word: word, Alt: alt, SafeName: s.safeName(r.Word)}
 		if r.Hdoc != nil {
 			h := s.word(r.Hdoc)
 			rd.hdoc = &h
@@ -578,6 +616,9 @@ func (w *walker) call(ce *syntax.CallExpr, rs []*syntax.Redirect, st *state, dep
 		c.Hidden = hiddenZsh
 	}
 	out := callsOf(c)
+	if len(ce.Args) > 0 && (st.shadowAll || st.shadowed[At(c.Argv, 0)] || st.shadowed[At(out[len(out)-1].Argv, 0)]) {
+		out[len(out)-1].Hidden = hiddenShadow
+	}
 	w.calls = append(w.calls, out...)
 	for _, a := range ce.Assigns {
 		if err := w.inner(a, st, depth); err != nil {
@@ -602,8 +643,10 @@ func (w *walker) call(ce *syntax.CallExpr, rs []*syntax.Redirect, st *state, dep
 	}
 	// the last call is the command behind any wrapper, or find's last action
 	real := out[len(out)-1]
-	// a function call runs its body in this shell, where the definition left it
-	if body, ok := st.funcs[real.Program()]; ok && len(real.prefix) == 0 {
+	// a function call runs its body in this shell, where the definition left it, behind noglob or nocorrect too.
+	// zsh finds it by its exact name
+	precommand := func(w string) bool { return w == "noglob" || w == "nocorrect" }
+	if body, ok := st.funcs[At(real.Argv, 0)]; ok && !slices.ContainsFunc(real.prefix, func(w string) bool { return !precommand(w) }) {
 		return w.inlined(body, st, depth+1)
 	}
 	if err := w.shellCode(out, ce.Assigns, st, depth); err != nil {
@@ -623,9 +666,8 @@ func inShell(c Call) bool {
 	})
 }
 
-// newCall is a call with what the shell's state says about where and how it runs. top keeps its heredocs' positions
 func (s *state) newCall(rs []*syntax.Redirect, top bool) Call {
-	return Call{Dir: s.dir, Maybe: slices.Clone(s.maybe), Moved: s.moved, MayBeHome: s.mayBeHome, Piped: s.piped, Pipe: s.pipe, Redirs: s.redirs(rs, top)}
+	return Call{Loc: s.Loc.clone(), Piped: s.piped, Pipe: s.pipe, Redirs: s.redirs(rs, top)}
 }
 
 func (w *walker) newPipe() int {
@@ -633,8 +675,7 @@ func (w *walker) newPipe() int {
 	return w.pipes
 }
 
-// declare records an export, local, or declare as a call with no command, so its assignments are checked like a
-// prefix's, then applies the assignments to the shell
+// declare records an export, local, or declare as a call with no command, so its assignments are checked like a prefix's
 func (w *walker) declare(c *syntax.DeclClause, st *state, depth int) error {
 	dc := st.newCall(nil, false)
 	dc.Env = st.env(c.Args)
@@ -652,7 +693,6 @@ func (w *walker) declare(c *syntax.DeclClause, st *state, depth int) error {
 	return nil
 }
 
-// caseClause walks each arm from the state before the case, then keeps what any arm may have left
 func (w *walker) caseClause(c *syntax.CaseClause, st *state, depth int) error {
 	if err := w.inner(c.Word, st, depth); err != nil {
 		return err
@@ -671,18 +711,26 @@ func (w *walker) caseClause(c *syntax.CaseClause, st *state, depth int) error {
 	return nil
 }
 
-// forClause walks a for loop, whose variable takes values the walk does not track
 func (w *walker) forClause(c *syntax.ForClause, st *state, depth int) error {
 	var name string
+	plain := false
 	if it, ok := c.Loop.(*syntax.WordIter); ok {
 		name = it.Name.Value
+		plain = len(it.Items) > 0 && !c.Select && !slices.ContainsFunc(it.Items, func(item *syntax.Word) bool {
+			v, known := st.literal(item)
+			return !known || v == "" || v == "." || v == ".." || strings.Contains(v, "/") || globChars.MatchString(v)
+		})
 	}
 	if err := w.inner(c.Loop, st, depth); err != nil {
 		return err
 	}
-	return w.loop(st, depth, func(in *state) error {
+	return w.loop(c, st, depth, func(in *state) error {
 		if name != "" {
-			in.vars[name] = shellVar{exported: in.vars[name].exported}
+			in.vars[name] = shellVar{exported: in.vars[name].exported, slashFree: plain}
+		}
+		// select reads the line it picks into REPLY
+		if c.Select {
+			in.forget("REPLY")
 		}
 		return w.stmts(c.Do, in, depth)
 	})
@@ -699,7 +747,7 @@ func (w *walker) shellCode(out []Call, assigns []*syntax.Assign, st *state, dept
 				}
 				continue
 			}
-			child := st.child(oc.Dir)
+			child := st.child(oc.Loc)
 			// a wrapper's NAME=value words reach the child with values the walk does not track
 			for _, kv := range oc.Env {
 				name, _, _ := strings.Cut(kv, "=")
@@ -716,7 +764,6 @@ func (w *walker) shellCode(out []Call, assigns []*syntax.Assign, st *state, dept
 	return nil
 }
 
-// env is the NAME=value text of the assignments that set a value
 func (s *state) env(assigns []*syntax.Assign) []string {
 	var out []string
 	for _, a := range assigns {
@@ -730,6 +777,9 @@ func (s *state) env(assigns []*syntax.Assign) []string {
 // fields is the words w expands to. bash splits an unquoted known value on whitespace, so "rm f" in $x is two words.
 // zsh does not, but checking the split form covers both shells
 func (s *state) fields(w *syntax.Word) []string {
+	if s.ifs && unquotedExpansion(w) {
+		return []string{Unknown}
+	}
 	if len(w.Parts) == 1 {
 		if p, ok := w.Parts[0].(*syntax.ParamExp); ok {
 			if v, known := s.value(p); known && strings.ContainsAny(v, " \t\n") {
@@ -743,9 +793,8 @@ func (s *state) fields(w *syntax.Word) []string {
 // a zsh glob qualifier that runs code, (e:...:) or (+func), after a glob
 var codeQualifier = regexp.MustCompile(`^\([^)]*(e[^A-Za-z0-9\s)]|\+)`)
 
-// runsZshCode reports zsh's (e) expansion flag or a glob qualifier that runs code in the call's words.
-// the (e) flag runs code even inside quotes, so it is looked for anywhere; a glob qualifier is code only
-// when unquoted, so only a top-level literal of a word counts, not quoted text that merely looks like one
+// zsh's (e) flag runs code even inside quotes, so it is looked for anywhere.
+// a glob qualifier is code only when unquoted, so only a top-level literal of a word counts
 func runsZshCode(ce *syntax.CallExpr) bool {
 	found := false
 	syntax.Walk(ce, func(n syntax.Node) bool {
@@ -797,8 +846,8 @@ func (s *state) value(p *syntax.ParamExp) (string, bool) {
 	}
 	v, set := s.vars[p.Param.Value]
 	// the shell keeps PWD at the directory it is in, which the walk tracks
-	if !set && p.Param.Value == "PWD" && s.dir != "" {
-		return s.dir, true
+	if !set && p.Param.Value == "PWD" && s.Dir != "" {
+		return s.Dir, true
 	}
 	// a maybeEmpty var reads as unknown everywhere this renders: command names and cd targets then stay
 	// opaque. only a redirect target resolves it, through maybeWord, which also checks the empty value
@@ -810,7 +859,7 @@ func (s *state) value(p *syntax.ParamExp) (string, bool) {
 
 var escaped = regexp.MustCompile(`\\(.)`)
 
-// word is the literal text of w with known variables filled in. any other parameter reads as $name and any other expansion as $(...)
+// an unknown parameter reads as $name and any other expansion as $(...)
 func (s *state) word(w *syntax.Word) string {
 	if w == nil {
 		return ""
@@ -819,7 +868,18 @@ func (s *state) word(w *syntax.Word) string {
 	for _, p := range w.Parts {
 		b.WriteString(s.part(p))
 	}
-	return b.String()
+	out := b.String()
+	// zsh reads ~name as the directory a variable of that name holds, which the walk does not track as one
+	if len(w.Parts) == 0 {
+		return out
+	}
+	if lit, ok := w.Parts[0].(*syntax.Lit); ok && strings.HasPrefix(lit.Value, "~") {
+		name, _, _ := strings.Cut(lit.Value[1:], "/")
+		if _, set := s.vars[name]; set && name != "" {
+			return Unknown + strings.TrimPrefix(out, "~"+name)
+		}
+	}
+	return out
 }
 
 // maybeWord renders w for a redirect target. a maybeEmpty var takes its literal (the cd-succeeded world)
@@ -850,28 +910,121 @@ func (s *state) maybeWord(w *syntax.Word) (string, string) {
 	return word, ""
 }
 
+// safeName reports a word whose expansions after its last known / are all slash-free, read from the end back.
+// what comes before that / is the folder, which the resolver places or leaves unknown on its own
+func (s *state) safeName(w *syntax.Word) bool {
+	var parts []syntax.WordPart
+	var flat func([]syntax.WordPart)
+	flat = func(ps []syntax.WordPart) {
+		for _, p := range ps {
+			if q, ok := p.(*syntax.DblQuoted); ok {
+				flat(q.Parts)
+			} else {
+				parts = append(parts, p)
+			}
+		}
+	}
+	flat(w.Parts)
+	for _, p := range slices.Backward(parts) {
+		text, known := "", true
+		switch p := p.(type) {
+		case *syntax.Lit, *syntax.SglQuoted:
+			text = s.part(p)
+		case *syntax.ParamExp:
+			text, known = s.value(p)
+			if !known && !s.slashFreeParam(p) {
+				return false
+			}
+		case *syntax.CmdSubst:
+			text, known = s.scratchSubst(p)
+			if !known && !s.slashFreeSubst(p) {
+				return false
+			}
+		default:
+			return false
+		}
+		if known && strings.Contains(text, "/") {
+			return true
+		}
+	}
+	return true
+}
+
+// slashFreeParam is $RANDOM or $$, while the command has not set it, or a loop variable over plain words
+func (s *state) slashFreeParam(p *syntax.ParamExp) bool {
+	if !plainParam(p) {
+		return false
+	}
+	v, set := s.vars[p.Param.Value]
+	return v.slashFree || (!set && (p.Param.Value == "RANDOM" || p.Param.Value == "$"))
+}
+
+// a date format whose directives print no /, as %D and the locale's %x and %c can
+var slashFreeDate = regexp.MustCompile(`^\+([^%/]|%[-_0^#]?[YmdHMSsFTjuwyeNzZpabBhAIklV%])*$`)
+
+// slashFreeSubst is $(date +FORMAT) with a format that prints no /, or $(id -u) or $(id -g), when no function shadows them
+func (s *state) slashFreeSubst(cs *syntax.CmdSubst) bool {
+	if len(cs.Stmts) != 1 || len(cs.Stmts[0].Redirs) > 0 {
+		return false
+	}
+	ce, ok := cs.Stmts[0].Cmd.(*syntax.CallExpr)
+	if !ok || len(ce.Assigns) > 0 || len(ce.Args) != 2 {
+		return false
+	}
+	var argv []string
+	for _, a := range ce.Args {
+		v, known := s.literal(a)
+		if !known {
+			return false
+		}
+		argv = append(argv, v)
+	}
+	if _, fn := s.funcs[argv[0]]; fn {
+		return false
+	}
+	return (argv[0] == "date" && slashFreeDate.MatchString(argv[1])) || (argv[0] == "id" && (argv[1] == "-u" || argv[1] == "-g"))
+}
+
 // scratchMark names the folder the guard stands in for a fresh scratch directory. the exact name does not
 // matter: it only has to resolve to an untracked path, so the write under it clears the checks
 const scratchMark = "agent-guard-fresh"
 
-// scratchSubst is the fresh directory a command substitution makes, when it runs new-scratch.sh.
-// such a directory is new and untracked, so a write under it is safe. the guard stands a concrete path in for it,
-// which the resolver and the other checks then read like any absolute path, so an escape with .. is still caught
+// scratchSubst is the fresh directory a command substitution makes, when it runs ~/.agents/bin/new-scratch.sh with a
+// plain topic. such a directory is new and untracked, so a write under it is safe. the guard stands a concrete path in
+// for it, which the resolver and the other checks then read like any absolute path, so an escape with .. is still caught
 func (s *state) scratchSubst(cs *syntax.CmdSubst) (string, bool) {
 	if len(cs.Stmts) != 1 || cs.Stmts[0].Cmd == nil {
 		return "", false
 	}
 	ce, ok := cs.Stmts[0].Cmd.(*syntax.CallExpr)
-	if !ok || len(ce.Args) == 0 || Base(s.word(ce.Args[0])) != "new-scratch.sh" {
+	if !ok || len(ce.Args) != 2 || len(ce.Assigns) > 0 || !canonicalScratch(s.Dir, s.word(ce.Args[0])) {
+		return "", false
+	}
+	// another script of that name, or a topic with a / or .., may print any path
+	if topic, known := s.literal(ce.Args[1]); !known || topic == "" || topic == ".." || strings.Contains(topic, "/") {
 		return "", false
 	}
 	root := os.Getenv("HOME")
-	if s.dir != "" {
-		if top := workspace.GitOut(s.dir, "rev-parse", "--show-toplevel"); top != "" {
+	if s.Dir != "" {
+		if top := workspace.GitOut(s.Dir, "rev-parse", "--show-toplevel"); top != "" {
 			root = top
 		}
 	}
 	return filepath.Join(root, ".eric/scratch", scratchMark), true
+}
+
+// canonicalScratch reports a program word that runs $HOME/.agents/bin/new-scratch.sh: that path, or a name PATH finds it by
+func canonicalScratch(dir, w string) bool {
+	want := filepath.Join(os.Getenv("HOME"), ".agents/bin/new-scratch.sh")
+	got := ResolveIn(dir, w)
+	if !strings.Contains(w, "/") {
+		got, _ = exec.LookPath(w)
+	}
+	if got == "" {
+		return false
+	}
+	real := workspace.Real(got)
+	return filepath.Clean(got) == want || (real != "" && real == workspace.Real(want))
 }
 
 func (s *state) part(p syntax.WordPart) string {
@@ -914,7 +1067,6 @@ func (s *state) part(p syntax.WordPart) string {
 	return Unknown
 }
 
-// literal is w's value when every part of it is known
 func (s *state) literal(w *syntax.Word) (string, bool) {
 	if w == nil {
 		return "", true
@@ -966,7 +1118,22 @@ var globChars = regexp.MustCompile(`[*?[{]`)
 // opaque reports a command name the guard cannot read: one built from an unknown variable, a substitution,
 // a glob or brace, or an escape in $'...'. $HOME and $PWD at the start still name a known directory
 func (s *state) opaque(w *syntax.Word) bool {
-	for i, p := range w.Parts {
+	return (s.ifs && unquotedExpansion(w)) || s.opaqueParts(w.Parts)
+}
+
+// unquotedExpansion reports a word with a $var or $(...) outside quotes, which a changed IFS splits
+func unquotedExpansion(w *syntax.Word) bool {
+	return slices.ContainsFunc(w.Parts, func(p syntax.WordPart) bool {
+		switch p.(type) {
+		case *syntax.ParamExp, *syntax.CmdSubst, *syntax.ArithmExp:
+			return true
+		}
+		return false
+	})
+}
+
+func (s *state) opaqueParts(parts []syntax.WordPart) bool {
+	for i, p := range parts {
 		switch p := p.(type) {
 		case *syntax.Lit:
 			if v := p.Value; v != "[" && v != "[[" && globChars.MatchString(v) {
@@ -977,7 +1144,7 @@ func (s *state) opaque(w *syntax.Word) bool {
 				return true
 			}
 		case *syntax.DblQuoted:
-			if s.opaque(&syntax.Word{Parts: p.Parts}) {
+			if s.opaqueParts(p.Parts) {
 				return true
 			}
 		case *syntax.ParamExp:

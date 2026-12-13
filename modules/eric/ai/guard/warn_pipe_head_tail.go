@@ -1,6 +1,7 @@
 package main
 
 import (
+	"agent-guard/internal/cli"
 	"agent-guard/internal/shell"
 	"slices"
 	"strings"
@@ -19,8 +20,6 @@ func warnPipeHeadTail(h *hook) decision {
 		if t := c.Program(); (t == "head" || t == "tail") && readsOutput(c) && !saved[c.Pipe] && !tailToEnd(c) {
 			warn = true
 		}
-		// a tee feeding head saves the output only if it keeps writing after head closes the pipe (-p or
-		// --output-error=warn); a plain tee exits on the broken pipe (GNU default) and truncates the file too
 		if c.Program() == "tee" && c.Pipe != 0 && teeKeepsWriting(c) && slices.ContainsFunc(c.Streams(), func(w string) bool {
 			return !strings.HasPrefix(w, "/dev/") && !strings.Contains(w, shell.Unknown)
 		}) {
@@ -38,25 +37,30 @@ func tailToEnd(c shell.Call) bool {
 	if c.Program() != "tail" {
 		return false
 	}
-	v, ok := c.Parsed().Value("-n", "--lines")
-	return ok && strings.HasPrefix(v, "+")
+	v, m := c.Parsed().Value("-n", "--lines")
+	return m == cli.Yes && strings.HasPrefix(v, "+")
 }
 
 // teeKeepsWriting reports a tee that keeps writing its file after a downstream reader closes the pipe:
 // -p, or --output-error set to warn or warn-nopipe. a plain tee exits on the broken pipe and truncates
 func teeKeepsWriting(c shell.Call) bool {
 	p := c.Parsed()
-	if p.Has("-p") {
+	if p.Has("-p") == cli.Yes {
 		return true
 	}
-	v, ok := p.Value("--output-error")
-	return ok && (v == "warn" || v == "warn-nopipe")
+	v, m := p.Value("--output-error")
+	return m == cli.Yes && (v == "warn" || v == "warn-nopipe")
 }
 
 // readsOutput reports a head or tail that reads another command's output: from a pipe, a <(...) operand,
 // or a < or <<< of a substitution. a file operand reads that file instead, and - names the pipe
 func readsOutput(c shell.Call) bool {
-	ops := c.Parsed().Operands
+	p := c.Parsed()
+	ops := p.Operands
+	// an abbreviated --lines or --bytes reads as a flag, so its count may be the first operand
+	if p.Has("--lines", "--bytes") == cli.Maybe {
+		ops = ops[min(1, len(ops)):]
+	}
 	if c.Piped && slices.Contains(ops, "-") {
 		return true
 	}

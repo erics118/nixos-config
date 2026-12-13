@@ -1,14 +1,14 @@
 // Package cli resolves a command's words against a spec of its program: which words are subcommands,
-// which are options and their values, and which are operands. Anything the spec cannot settle is
-// reported as uncertain, never guessed.
+// which are options and their values, and which are operands. Anything a complete spec cannot settle is
+// reported as uncertain. A partial spec lists only the options that take values.
 package cli
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 )
 
-// Option is one option and the names it goes by, such as -m and --message.
 type Option struct {
 	Names []string
 	// Arity is how many words the value takes, 0 for a flag
@@ -17,8 +17,7 @@ type Option struct {
 	Attached bool
 	// Inherited marks an option every subcommand below also takes, as git -C or gh -R
 	Inherited bool
-	// Help marks an option that only prints help
-	Help bool
+	Help      bool
 }
 
 // Opts reads options from a compact form for hand-written specs: space-separated entries, each its names joined
@@ -26,7 +25,7 @@ type Option struct {
 // a modifier it does not know panics, which the spec tests catch when the package loads
 func Opts(words string) []Option {
 	var out []Option
-	for _, w := range strings.Fields(words) {
+	for w := range strings.FieldsSeq(words) {
 		parts := strings.Split(w, ":")
 		o := Option{Names: strings.Split(parts[0], "|")}
 		for _, m := range parts[1:] {
@@ -49,7 +48,7 @@ func Opts(words string) []Option {
 	return out
 }
 
-// Spec is a program or one of its subcommands. Subcommand specs take their name from their key in Sub.
+// Spec is a program or one of its subcommands. a subcommand's name is its key in Sub
 type Spec struct {
 	Name    string
 	Aliases []string
@@ -63,18 +62,21 @@ type Spec struct {
 	Abbrev bool
 	// UnknownTakesValue makes an unknown option before the subcommand take the next word, as cobra reads it
 	UnknownTakesValue bool
+	// Partial lists only the options that take values, so an option it does not list is a flag
+	Partial bool
+	// Plus reads words that start with + as options too, as a shell's +o
+	Plus bool
+	// Env skips NAME=value words before the first operand, as env and sudo read them
+	Env bool
 }
 
-// child is the subcommand named w, by its name or an alias
 func (s *Spec) child(w string) (*Spec, string) {
 	if c, ok := s.Sub[w]; ok {
 		return c, w
 	}
 	for name, c := range s.Sub {
-		for _, a := range c.Aliases {
-			if a == w {
-				return c, name
-			}
+		if slices.Contains(c.Aliases, w) {
+			return c, name
 		}
 	}
 	return nil, ""

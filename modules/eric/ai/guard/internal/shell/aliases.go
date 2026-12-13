@@ -17,7 +17,6 @@ type aliases struct {
 	commands []string
 }
 
-// expand rewrites a git call whose subcommand is an alias in the call's repo into the command it stands for.
 // it returns any shell code that runs and where: a shell alias's code at the top of the repo,
 // or the script the expanded command runs, such as difftool -x's
 func (a *aliases) expand(c *Call) (script, dir string) {
@@ -59,13 +58,14 @@ func (a *aliases) expand(c *Call) (script, dir string) {
 	if !expanded {
 		return "", ""
 	}
-	if s, ok := scriptOf(c.Argv); ok {
+	if s, ok := scriptOf(c.Argv); ok && s == unreadable {
+		c.Hidden = hiddenOpt
+	} else if ok {
 		return s, dir
 	}
 	return "", ""
 }
 
-// gitWordsOf is the subcommand or alias of a git call and the words after it, or nil
 func gitWordsOf(c Call) []string {
 	r, ok := c.Git()
 	if !ok {
@@ -74,7 +74,6 @@ func gitWordsOf(c Call) []string {
 	return GitWords(r)
 }
 
-// def is alias name's definition in the repo at dir, read once per repo and name
 func (a *aliases) def(dir, name string) string {
 	key := dir + "\x00" + name
 	d, ok := a.defs[key]
@@ -132,5 +131,4 @@ func aliasWords(def string) ([]string, bool) {
 
 const maxAliases = 5
 
-// ShellQuote quotes s for a shell, as one word
 func ShellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }

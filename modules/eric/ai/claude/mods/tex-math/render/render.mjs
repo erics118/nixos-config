@@ -36,6 +36,10 @@ const PRUNE_EVERY_MS = 86_400_000;
 // inline math that stacks one thing over another gets two full-size rows
 const STACKED =
   /\\([dt]?frac|binom|over|atop|choose|substack|stackrel|overset|underset|begin)\b|\\(sum|prod|coprod|int|iint|iiint|oint|bigcup|bigcap|lim)\b\s*[_^]/;
+// a definition persists in mathjax past its formula and would change later ones and their cache
+// entries, so a formula that defines stays text
+const DEFINES =
+  /\\(?:re)?newcommand|\\[gex]?def\b|\\let\b|\\DeclareMathOperator|\\(?:re)?newenvironment|\\DeclarePairedDelimiter|\\newtagform/;
 // mathjax's svg leans on these rules of its stylesheet for table lines and glyph weight
 const STYLE = `
 g[data-mml-node="mtable"] > line[data-line], g[data-mml-node="mtable"] > rect[data-frame] { stroke-width: 70px; fill: none; }
@@ -74,6 +78,7 @@ process.stdout.write(JSON.stringify(results));
 await prune().catch(() => {});
 
 async function draw({ tex, mode }) {
+  if (DEFINES.test(tex)) throw new Error("formula defines a macro");
   if (tex.length > MAX_TEX) throw new Error("formula too long");
   // the full-size picture serves every pane at least its width, so its key has no width
   const full = path([mode, tex]);
@@ -247,8 +252,10 @@ async function start() {
 }
 
 // a tag becomes a visible label beside the formula, since a numbered equation would fill the width
+// a reply's % means a percent sign, which tex would read as a comment to the end of the line
 function normalize(tex) {
   return tex
+    .replace(/(?<!\\)((?:\\\\)*)%/g, "$1\\%")
     .replace(/\\label\s*\{[^{}]*\}/g, "")
     .replace(/\\tag\*\s*\{([^{}]*)\}/g, "\\qquad\\mathrm{$1}")
     .replace(/\\tag\s*\{([^{}]*)\}/g, "\\qquad\\mathrm{($1)}")

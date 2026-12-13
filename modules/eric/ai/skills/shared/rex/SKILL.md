@@ -1,6 +1,6 @@
 ---
 name: rex
-description: Use the rex CLI to manage Rex sessions, open tabs, arrange panes, run commands, inspect terminal output, and control connected Rex apps.
+description: Use before any rex command, and whenever the user mentions a terminal pane, tab, split, side pane, window, or session, such as asking to watch, read, or run something in one. Covers the rex CLI for managing Rex sessions, opening tabs, arranging panes, running commands, reading terminal output, and controlling connected Rex apps.
 metadata:
   rex-stub: "2"
 ---

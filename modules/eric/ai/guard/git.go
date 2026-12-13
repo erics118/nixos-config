@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"maps"
 	"os"
-	"regexp"
+	"path"
 	"slices"
 	"strings"
 
@@ -13,8 +13,9 @@ import (
 	"agent-guard/internal/workspace"
 )
 
-// variables that point git at another repo, index, object store, or config
-var gitEnv = regexp.MustCompile(`^GIT_(CONFIG[A-Z0-9_]*|DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|NAMESPACE)$`)
+// path.Match patterns
+var gitEnv = []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+	"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_CONFIG*"}
 
 // configOverride denies what can point git at a repo or config the gates do not read: an assignment anywhere in the
 // command to a gitEnv variable, or to XDG_CONFIG_HOME or HOME in a command that runs git.
@@ -23,16 +24,16 @@ func (h *hook) configOverride() decision {
 	if h.anyCall(func(c shell.Call) bool {
 		return slices.ContainsFunc(c.Env, func(kv string) bool {
 			name, _, _ := strings.Cut(kv, "=")
-			return gitEnv.MatchString(name) || ((name == "XDG_CONFIG_HOME" || name == "HOME") && h.runs("git"))
+			return slices.ContainsFunc(gitEnv, func(p string) bool { ok, _ := path.Match(p, name); return ok }) ||
+				((name == "XDG_CONFIG_HOME" || name == "HOME") && h.runs("git"))
 		})
 	}) {
-		return deny("Agents never set GIT_DIR, GIT_WORK_TREE, GIT_COMMON_DIR, GIT_INDEX_FILE, GIT_CONFIG*, XDG_CONFIG_HOME, or HOME around git. Name the repo with git -C, and pass a config value with git -c key=value.")
+		return deny("Agents never set " + strings.Join(gitEnv, ", ") + ", XDG_CONFIG_HOME, or HOME around git. Name the repo with git -C, and pass a config value with git -c key=value.")
 	}
 	return decision{}
 }
 
-// gitDryRun reports a --dry-run, or push -n, that git reads as an option.
-// after -- it is a path, and after an option that takes a value it is that value, such as a -m message
+// gitDryRun reports a --dry-run, or push -n, that git reads as an option, not as a path or another option's value
 func gitDryRun(r cli.Result) cli.Match {
 	if m := r.Has("--dry-run"); m.Possible() {
 		return m
@@ -69,36 +70,91 @@ func gate(key string, repos map[string][]cli.Result, branch func(dir string, cmd
 	return decision{}
 }
 
+const headMovedMsg = "A command before this commit or push can move HEAD in the same repo (switch, checkout, rebase, bisect, symbolic-ref, or stash branch), and the guard reads HEAD before the command runs. Run the switch as its own step, then commit or push."
+
 // gateRepos maps each repo where a git command match reports runs to those commands, and denies a repo it cannot tell.
-// help is never gated, and a subcommand the spec does not know (subtree when not installed) always is
-func (h *hook) gateRepos(match func(r cli.Result, sub string) bool) (map[string][]cli.Result, decision) {
-	repos := map[string][]cli.Result{}
+// moved marks each repo where a call before one of those commands can move HEAD, which the gates read before the
+// command runs. help is never gated, and a subcommand the spec does not know (subtree when not installed) always is
+func (h *hook) gateRepos(match func(r cli.Result, sub string) bool) (repos map[string][]cli.Result, moved map[string]bool, d decision) {
+	repos, moved = map[string][]cli.Result{}, map[string]bool{}
+	// a git alias's shell code is listed last but runs where the alias does, so its movers count as earlier
+	var movers []string
+	for _, c := range h.calls {
+		if r, ok := c.Git(); ok && c.FromAlias && movesHead(r) {
+			movers = append(movers, moverRepo(c))
+		}
+	}
 	for _, c := range h.calls {
 		r, ok := c.Git()
 		if !ok || r.Help() {
 			continue
 		}
 		if sub := shell.GitSub(r); (len(sub) == 0 && r.Resolved) || (len(sub) > 0 && !match(r, sub[0])) {
+			if movesHead(r) {
+				movers = append(movers, moverRepo(c))
+			}
 			continue
 		}
 		if c.GitElsewhere() {
-			return nil, deny("A git commit or push here names its repo with --git-dir, --work-tree, core.worktree, or find -execdir, which the guard does not follow. Name the repo with git -C or cd.")
+			return nil, nil, deny("A git commit or push here names its repo with --git-dir, --work-tree, core.worktree, or find -execdir, which the guard does not follow. Name the repo with git -C or cd.")
 		}
 		d := c.Repo()
 		if d == "" {
-			return nil, deny("A git commit or push here runs in a repo the guard cannot tell, from a shell variable, a command substitution, or a cd in a branch, so it cannot read that repo's setting. Name the repo with a literal path in git -C or cd.")
+			return nil, nil, deny("A git commit or push here runs in a repo the guard cannot tell, from a shell variable, a command substitution, or a cd in a branch, so it cannot read that repo's setting. Name the repo with a literal path in git -C or cd.")
+		}
+		if slices.Contains(movers, "") || slices.Contains(movers, repoTop(d)) {
+			moved[d] = true
 		}
 		repos[d] = append(repos[d], r)
+		if movesHead(r) {
+			movers = append(movers, moverRepo(c))
+		}
 	}
-	return repos, decision{}
+	return repos, moved, decision{}
 }
 
-// currentBranch is the branch checked out in dir, or "" when HEAD is detached
+// repoTop is the top of the repo dir is in, so two folders of one repo compare equal, or dir when git cannot tell
+func repoTop(dir string) string {
+	return cmp.Or(workspace.GitOut(dir, "rev-parse", "--show-toplevel"), dir)
+}
+
+// moverRepo is the top of the repo a HEAD mover runs in, or "" for one the guard cannot tell, which counts as every repo
+func moverRepo(c shell.Call) string {
+	if d := c.Repo(); d != "" && !c.GitElsewhere() {
+		return repoTop(d)
+	}
+	return ""
+}
+
+// movesHead reports a git command that can point HEAD at another branch: switch, bisect, stash branch,
+// symbolic-ref setting or deleting HEAD, a checkout that is not of paths, or a rebase that names its branch
+func movesHead(r cli.Result) bool {
+	ops := r.Operands
+	switch shell.At(shell.GitSub(r), 0) {
+	case "switch", "bisect":
+		return true
+	case "stash":
+		return shell.At(shell.GitSub(r), 1) == "branch"
+	case "symbolic-ref":
+		return shell.At(ops, 0) == "HEAD" && (len(ops) > 1 || r.Has("-d", "--delete").Possible())
+	// an unknown option may take a word as its value, so the operands are not certain
+	case "checkout":
+		paths := len(r.Pathspecs) > 0 || len(ops) > 1 || slices.Equal(ops, []string{"."})
+		return !paths || len(r.Unknown()) > 0
+	case "rebase":
+		return len(r.Unknown()) > 0 || len(ops) > 1 || (len(ops) > 0 && r.Has("--root").Possible())
+	}
+	return false
+}
+
+// "" when HEAD is detached
 func currentBranch(dir string) string {
 	return workspace.GitOut(dir, "symbolic-ref", "--short", "-q", "HEAD")
 }
 
-// onAgentScratchBranch reports a repo on an eric-agent-scratch- branch.
+// the branches only the user commits or pushes to in branch mode
+func isMainBranch(b string) bool { return b == "main" || b == "master" }
+
 // mid-rebase HEAD is detached, so the branch being rebased comes from the rebase's head-name file
 func onAgentScratchBranch(dir string) bool {
 	branch := currentBranch(dir)

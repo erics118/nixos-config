@@ -8,8 +8,8 @@ import (
 	"agent-guard/internal/workspace"
 )
 
-// worktrees follow the global instructions: new-worktree.sh makes them under the main repo's .eric/worktrees, and a remove
-// takes --force only for submodules, so git's own refusal of a dirty or locked worktree stands
+// block git worktree add outside .eric/worktrees, where new-worktree.sh makes them, and git worktree remove --force
+// unless the worktree has submodules, so git's own refusal of a dirty or locked worktree stands
 func blockWorktree(h *hook) decision {
 	for _, c := range h.calls {
 		r, ok := c.Git()
@@ -36,7 +36,7 @@ func blockWorktree(h *hook) decision {
 	return decision{}
 }
 
-// claude's own worktree isolation puts an agent under .claude/worktrees, outside the .eric rules
+// block an Agent call with isolation: worktree, which puts the agent under .claude/worktrees, outside the .eric rules
 func blockAgentWorktree(h *hook) decision {
 	if h.str("isolation") == "worktree" {
 		return deny("Agents never use isolation: worktree. Make the worktree with ~/.agents/bin/new-worktree.sh and give the agent its path in the prompt.")

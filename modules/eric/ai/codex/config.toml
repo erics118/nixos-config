@@ -56,8 +56,8 @@ source_type = "local"
 source = "/Users/eric/.cache/codex-runtimes/codex-primary-runtime/plugins/openai-primary-runtime"
 
 [mcp_servers.computer-use]
-args = ["mcp"]
 command = "./Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient"
+args = ["mcp"]
 cwd = "."
 enabled = false
 
@@ -70,7 +70,7 @@ command = "/etc/profiles/per-user/eric/bin/context7-mcp"
 [mcp_servers.node_repl]
 args = []
 command = "/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl"
-env_vars = ["BROWSER_USE_ACCESS_EXECUTOR_ID", "BROWSER_USE_ACCESS_PIPE_PATH", "BROWSER_USE_ACCESS_VERIFYING_IDENTITY"]
+env_vars = ["BROWSER_USE_ACCESS_EXECUTOR_ID", "BROWSER_USE_ACCESS_PIPE_PATH", "BROWSER_USE_ACCESS_VERIFYING_IDENTITY", "CODEX_APP_RUNTIME_CLI_PATH"]
 startup_timeout_sec = 120
 
 [mcp_servers.node_repl.env]
@@ -85,14 +85,24 @@ NODE_REPL_INSTRUCTIONS_USE_CASE_BROWSER = ""
 NODE_REPL_INSTRUCTIONS_USE_CASE_CHROME = ""
 NODE_REPL_INSTRUCTIONS_USE_CASE_COMPUTER_USE = ""
 BROWSER_USE_CODEX_APP_BUILD_FLAVOR = "prod"
-BROWSER_USE_CODEX_APP_VERSION = "26.1029.61003"
-NODE_REPL_TRUSTED_SERVICES = '{"browser":"/Users/eric/.codex/plugins/cache/openai-bundled/browser/26.1029.61003/scripts/browser-service.mjs","sky":"@oai/sky/service"}'
+BROWSER_USE_CODEX_APP_VERSION = "26.1201.41126"
+NODE_REPL_TRUSTED_SERVICES = '{"browser":"/Users/eric/.codex/plugins/cache/openai-bundled/browser/26.1201.41126/scripts/browser-service.mjs","sky":"@oai/sky/service"}'
 SKY_CUA_SERVICE_PATH = "/Users/eric/.codex/computer-use/Codex Computer Use.app"
 CODEX_CLI_PATH = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
+NODE_REPL_LAZY_TRUSTED_WORKER = "0"
 
 [mcp_servers.railway]
-args = ["mcp"]
 command = "railway"
+args = ["mcp"]
+
+[mcp_servers.evil]
+url = "https://cev-mcp.tail4ccb95.ts.net/mcp"
+
+[mcp_servers.evil-raw]
+url = "https://cev-mcp-raw.tail4ccb95.ts.net/mcp"
+
+[mcp_servers.cev-knowledge]
+url = "https://cev-knowledge.tail4ccb95.ts.net/mcp"
 
 [notice.model_migrations]
 "gpt-5.2-codex" = "gpt-5.4"
@@ -404,7 +414,7 @@ trusted_hash = "sha256:f27a4fda937303a82b584fd3a3acbbb561b32c64d5a09ea51ffe7177f
 trusted_hash = "sha256:fdcc0e8ab137e94aed9979e34df6b07780dced7150df9eba5c3bccd3855152e7"
 
 [hooks.state."/Users/eric/.codex/hooks.json:pre_tool_use:0:0"]
-trusted_hash = "sha256:25844fc66407feb12b4f52226477eb036644a5eea9be47f208536629bc6e181b"
+trusted_hash = "sha256:8ee918af95324ef16e6169a27a021dc54e8824ae10a9e52f3ce9f673d8e2e979"
 
 [hooks.state."/Users/eric/.codex/hooks.json:session_start:1:0"]
 trusted_hash = "sha256:3da181f6a6d78fa2e4446bb51881bea0b4d69562eb909961fa616df84970d643"
