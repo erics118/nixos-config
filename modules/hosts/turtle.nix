@@ -16,6 +16,7 @@ in
       m.nixos.ntfy
       m.nixos.ntfy-client
       m.nixos.eriz
+      m.nixos.vpn-server
       inputs.disko.nixosModules.disko
       ./_hardware/aarch64-turtle.nix
       ./_hardware/aarch64-turtle-disko.nix
@@ -24,9 +25,13 @@ in
 
     networking = {
       hostName = "turtle";
-      # public-facing oracle box: only ssh, plus mosh's udp 60000-61000 from programs.mosh
+      # public-facing oracle box: ssh, mosh's udp 60000-61000 from programs.mosh, and vpn-server's ports
+      # the oracle vcn security list must allow the vpn ports too
       firewall.allowedTCPPorts = [ 22 ];
     };
+
+    # tailscale holds tcp 443 on the tailnet address, and the redirect skips tailscale0
+    vpnServer.redirect443 = true;
 
     boot.loader.systemd-boot = {
       enable = true;

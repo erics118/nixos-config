@@ -27,6 +27,7 @@ in
       m.nixos.nvidia
       m.nixos.caddy
       m.nixos.nas
+      m.nixos.vpn-server
       inputs.disko.nixosModules.disko
       ./_hardware/x86_64-narwhal.nix
       ./_hardware/x86_64-narwhal-disko.nix
@@ -37,6 +38,14 @@ in
     nixpkgs.hostPlatform = "x86_64-linux";
 
     networking.hostName = "narwhal";
+
+    # the fios ip is dynamic, and the vpn clients reach narwhal through the router's port forwards by this name
+    # the default dns-only record matters, since cloudflare's proxy carries neither reality nor hysteria2
+    services.cloudflare-dyndns = {
+      enable = true;
+      apiTokenFile = config.sops.secrets."api/cloudflare".path;
+      domains = [ "home.eriz.cc" ];
+    };
 
     # ntfy runs on turtle at its own domain; link out, no local caddy vhost
     homepageTiles = [
