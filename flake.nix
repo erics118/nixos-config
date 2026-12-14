@@ -66,6 +66,11 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    git-hooks = {
+      url = "github:cachix/git-hooks.nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     wezterm-src = {
       url = "github:erics118/wezterm/main?dir=nix";
       # keeps its own nixpkgs to match the build in the erics118-wezterm cache
@@ -151,6 +156,7 @@
         imports = [
           inputs.flake-parts.flakeModules.modules
           inputs.treefmt-nix.flakeModule
+          inputs.git-hooks.flakeModule
           (inputs.import-tree ./modules)
           inputs.nixos-config-private.flakeModules.default
         ];
