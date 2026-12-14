@@ -15,8 +15,13 @@
 
 ## Forks
 
-- sketchybar, yabai, smhkd, goku, front, mosh, and wezterm come from personal forks or source pins. See `modules/overlays/`.
+sketchybar, yabai, smhkd, goku, front, mosh, and wezterm come from personal forks or source pins
+in `modules/overlays/`.
 
 ## Manual tools
 
-- `capsled` (`capsled.nix`): drives the caps lock LED by hand, `capsled on [--until-input] | off | auto | wait <command> [args...]`.
+`capsled` (`capsled.nix`) drives the caps lock LED by hand:
+
+```sh
+capsled on [--until-input] | off | auto | wait <command> [args...]
+```

@@ -39,6 +39,13 @@ Overriding `--content-area-start-radius` alone does not reach the active literal
 
 The active separator is Nova's `border`, and `outline: none` does not remove it. The Proton branch used an `outline`.
 
+## Shadow DOM parts
+
+`userChrome.css` can't select inside a shadow DOM. Style such a part through a custom property it
+reads, since custom properties inherit through the shadow boundary. When no property reaches it,
+use an author sheet in `chrome/resources/`, which fx-autoconfig serves as
+`chrome://userChrome/content/`, plus a `.uc.js` that loads it. That folder is linked but empty.
+
 ## ⇧⌘C copy URL
 
 `chrome/JS/copy-url.uc.js` binds ⇧⌘C to copy the tab URL. It is not a macOS App Shortcut. App Shortcuts on items inside the system Share submenu show the key but never fire on a real press, and a dead key-equivalent can swallow the key before Firefox sees it. So the App Shortcut was removed with `defaults delete org.mozilla.firefoxdeveloperedition NSUserKeyEquivalents`.
