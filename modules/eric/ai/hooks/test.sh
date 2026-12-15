@@ -133,9 +133,9 @@ printf -- '- repo item\n' >"$rem_repo/.eric/reminders.md"
 git -C "$rem_repo" worktree add -q "$repo/reminders-wt"
 HOME=$rem_home "$hooks/reminders.sh" <<<"{\"cwd\":\"$repo/reminders-wt\"}" |
   jq -e --arg f "$rem_repo/.eric/reminders.md" '.hookSpecificOutput.additionalContext | contains("- global item") and contains("- repo item") and contains($f)' >/dev/null || {
-  printf 'FAIL reminders did not show both lists from a worktree\n'
-  exit 1
-}
+    printf 'FAIL reminders did not show both lists from a worktree\n'
+    exit 1
+  }
 printf 'ok reminders-both\n'
 
 # skills-after-compact.sh names each skill the transcript loaded, once, and stays quiet without one
@@ -149,9 +149,9 @@ skill_use() { jq -cn --arg s "$1" '{type:"assistant",message:{content:[{type:"to
 } >"$sac"
 "$hooks/skills-after-compact.sh" <<<"{\"transcript_path\":\"$sac\"}" |
   jq -e '.hookSpecificOutput.additionalContext | contains("studying, tex-math") and (test("studying.*studying") | not)' >/dev/null || {
-  printf 'FAIL skills-after-compact did not name each loaded skill once\n'
-  exit 1
-}
+    printf 'FAIL skills-after-compact did not name each loaded skill once\n'
+    exit 1
+  }
 printf 'ok skills-after-compact-named\n'
 # a slash command counts as a skill load only when a skill by that name exists
 slash() { jq -cn --arg c "<command-name>/$1</command-name>" '{type:"user",message:{content:$c}}'; }
@@ -164,9 +164,9 @@ mkdir -p "$repo/sac-home/.claude/skills/audit"
 } >"$sac"
 HOME=$repo/sac-home "$hooks/skills-after-compact.sh" <<<"{\"transcript_path\":\"$sac\"}" |
   jq -e '.hookSpecificOutput.additionalContext | contains("loaded before compaction: audit.")' >/dev/null || {
-  printf 'FAIL skills-after-compact did not name a slash-command skill, once, without other commands\n'
-  exit 1
-}
+    printf 'FAIL skills-after-compact did not name a slash-command skill, once, without other commands\n'
+    exit 1
+  }
 printf 'ok skills-after-compact-slash\n'
 # a project skill under the session's cwd counts too
 mkdir -p "$repo/sac-proj/.claude/skills/deploy"
@@ -174,9 +174,9 @@ mkdir -p "$repo/sac-proj/.claude/skills/deploy"
 slash deploy >"$sac"
 HOME=$repo/sac-home "$hooks/skills-after-compact.sh" <<<"{\"transcript_path\":\"$sac\",\"cwd\":\"$repo/sac-proj\"}" |
   jq -e '.hookSpecificOutput.additionalContext | contains("loaded before compaction: deploy.")' >/dev/null || {
-  printf 'FAIL skills-after-compact did not name a project skill started by slash command\n'
-  exit 1
-}
+    printf 'FAIL skills-after-compact did not name a project skill started by slash command\n'
+    exit 1
+  }
 printf 'ok skills-after-compact-project\n'
 # a malformed line, such as one cut short by a crash, skips only that line
 {
@@ -186,9 +186,9 @@ printf 'ok skills-after-compact-project\n'
 } >"$sac"
 "$hooks/skills-after-compact.sh" <<<"{\"transcript_path\":\"$sac\"}" |
   jq -e '.hookSpecificOutput.additionalContext | contains("studying, tex-math")' >/dev/null || {
-  printf 'FAIL skills-after-compact dropped the skills after a malformed line\n'
-  exit 1
-}
+    printf 'FAIL skills-after-compact dropped the skills after a malformed line\n'
+    exit 1
+  }
 printf 'ok skills-after-compact-malformed\n'
 : >"$repo/sac-empty.jsonl"
 expect_quiet skills-after-compact-empty skills-after-compact.sh "{\"transcript_path\":\"$repo/sac-empty.jsonl\"}"
@@ -207,9 +207,9 @@ rules_first=$(head -n1 "$hooks/../skills/claude/autonomous/rules.md")
 }
 XDG_STATE_HOME=$mode_state "$hooks/agent-mode.sh" <<<'{"session_id":"s1"}' |
   jq -e --arg first "$rules_first" '.hookSpecificOutput.additionalContext | startswith("Mode: autonomous") and contains($first)' >/dev/null || {
-  printf 'FAIL agent-mode did not give the mode line and rules\n'
-  exit 1
-}
+    printf 'FAIL agent-mode did not give the mode line and rules\n'
+    exit 1
+  }
 printf 'ok agent-mode-autonomous\n'
 XDG_STATE_HOME=$mode_state expect_quiet agent-mode-per-session agent-mode.sh '{"session_id":"s2"}'
 

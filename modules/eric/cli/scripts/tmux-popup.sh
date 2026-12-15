@@ -62,7 +62,7 @@ open() {
     # -y is the popup's bottom edge, so the client's height puts it at the bottom of the window whatever its splits
     # shellcheck disable=SC2016
     args=(-x 0 -y '#{client_height}' -w 100% -h 40% -e "SCRATCH=$session" -e "MAIN_SOCKET=$(tmux display -p '#{socket_path}')"
-    'TMUX= tmux -L scratch -f "$HOME/.config/tmux/scratch.conf" new -A -s "$SCRATCH" \; set @popup-client "$TMUX_POPUP_CLIENT" \; set @main-socket "$MAIN_SOCKET"')
+      'TMUX= tmux -L scratch -f "$HOME/.config/tmux/scratch.conf" new -A -s "$SCRATCH" \; set @popup-client "$TMUX_POPUP_CLIENT" \; set @main-socket "$MAIN_SOCKET"')
     ;;
   files)
     title=yazi
