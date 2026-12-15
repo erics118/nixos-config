@@ -213,6 +213,32 @@ XDG_STATE_HOME=$mode_state "$hooks/agent-mode.sh" <<<'{"session_id":"s1"}' |
 printf 'ok agent-mode-autonomous\n'
 XDG_STATE_HOME=$mode_state expect_quiet agent-mode-per-session agent-mode.sh '{"session_id":"s2"}'
 
+# prompt-timeout.sh denies every approval prompt after the wait, and leaves claude's question box to its own timer
+tested+=(prompt-timeout.sh)
+prompt_in() { jq -nc --arg t "$1" '{hook_event_name:"PermissionRequest",tool_name:$t,tool_input:{}}'; }
+start=$(date +%s)
+PROMPT_TIMEOUT=2 "$hooks/prompt-timeout.sh" <<<"$(prompt_in Bash)" |
+  jq -e '.hookSpecificOutput | .hookEventName == "PermissionRequest" and .decision.behavior == "deny" and (.decision.message | contains("2 seconds"))' >/dev/null || {
+    printf 'FAIL prompt-timeout did not deny a prompt nobody answered\n'
+    exit 1
+  }
+(($(date +%s) - start >= 2)) || {
+  printf 'FAIL prompt-timeout did not wait before denying\n'
+  exit 1
+}
+for tool in Edit mcp__claude_ai_Todoist__delete-object; do
+  PROMPT_TIMEOUT=0 "$hooks/prompt-timeout.sh" <<<"$(prompt_in "$tool")" |
+    jq -e '.hookSpecificOutput.decision.behavior == "deny"' >/dev/null || {
+      printf 'FAIL prompt-timeout left a prompt waiting: %s\n' "$tool"
+      exit 1
+    }
+done
+[ -z "$(PROMPT_TIMEOUT=0 "$hooks/prompt-timeout.sh" <<<"$(prompt_in AskUserQuestion)")" ] || {
+  printf 'FAIL prompt-timeout answered a question\n'
+  exit 1
+}
+printf 'ok prompt-timeout\n'
+
 # every script settings.json runs from this directory
 # guard/checks_test.go covers every agent-guard check
 configured=$(jq -r '.hooks | to_entries[] | .value[] | .hooks[] | .command // empty | select(startswith("\"$HOME/.agents/hooks/"))' "$settings" |
