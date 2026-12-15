@@ -76,7 +76,7 @@ local servers = {
             -- jsonc files (including .hujson) may use trailing commas
             -- 519 is jsonls' trailing comma code
             ["textDocument/diagnostic"] = function(err, result, ctx)
-                local bufnr = vim.uri_to_bufnr(ctx.params.textDocument.uri)
+                local bufnr = vim.uri.to_buf(ctx.params.textDocument.uri)
                 if result and result.items and vim.bo[bufnr].filetype == "jsonc" then
                     result.items = vim.tbl_filter(function(d)
                         return d.code ~= 519

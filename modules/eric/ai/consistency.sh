@@ -63,9 +63,9 @@ for codex_agent in "$ai"/codex/agents/*.toml; do
   name=$(basename "$codex_agent" .toml)
   diff <(awk 'f >= 2; /^---$/ { f++ }' "$ai/claude/agents/$name.md" | sed '/./,$!d') \
     <(awk '/^"""$/ { f = 0 } f; /^developer_instructions = """$/ { f = 1 }' "$codex_agent" | sed -E 's/\$([a-z-]+)/\1/g') >/dev/null || {
-    printf 'FAIL agent body: claude/agents/%s.md and codex/agents/%s.toml differ\n' "$name" "$name"
-    exit 1
-  }
+      printf 'FAIL agent body: claude/agents/%s.md and codex/agents/%s.toml differ\n' "$name" "$name"
+      exit 1
+    }
   printf 'ok agent body: codex %s\n' "$name"
 done
 

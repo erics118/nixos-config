@@ -60,7 +60,7 @@ vim.api.nvim_create_autocmd("WinResized", {
             local buf = vim.api.nvim_win_get_buf(win)
             if vim.bo[buf].filetype == "NvimTree" then
                 if vim.api.nvim_win_get_width(win) < 20 then
-                    vim.api.nvim_win_set_width(win, 20)
+                    vim.api.nvim_win_resize(win, 20, -1)
                 end
                 vim.g.nvim_tree_width = vim.api.nvim_win_get_width(win)
             end

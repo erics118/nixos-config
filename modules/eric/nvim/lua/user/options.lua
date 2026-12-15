@@ -20,93 +20,93 @@ vim.g.loaded_netrwPlugin = 1
 
 vim.g.yaml_recommended_style = 0
 
-local opt = vim.opt
+local o = vim.o
 
-opt.exrc = true
+o.exrc = true
 
 -- enable mouse support
-opt.mouse = "a"
+o.mouse = "a"
 
 -- show line numbers
-opt.number = true
-opt.relativenumber = true
+o.number = true
+o.relativenumber = true
 
 -- scroll offsets
-opt.scrolloff = 3
-opt.sidescrolloff = 10
+o.scrolloff = 3
+o.sidescrolloff = 10
 
 -- one global statusline
-opt.laststatus = 3
+o.laststatus = 3
 
 -- the default with '1000 in place of '100: v:oldfiles is shared across folders
 -- and the dashboard keeps only the current folder's files
 -- rfugitive: keeps fugitive's git-revision buffers out of v:oldfiles
-opt.shada = "!,'1000,<50,s10,h,r/tmp/,r/private/,rfugitive:"
+o.shada = "!,'1000,<50,s10,h,r/tmp/,r/private/,rfugitive:"
 
 -- the statusline shows the mode, so the cmdline doesn't repeat -- INSERT --
-opt.showmode = false
+o.showmode = false
 
 -- the cmdline takes no row until it is in use
-opt.cmdheight = 0
+o.cmdheight = 0
 
 -- always show tab line (bufferline)
-opt.showtabline = 2
+o.showtabline = 2
 
 -- completion height
-opt.pumheight = 15
+o.pumheight = 15
 
 -- idle delay for CursorHold and swap writes
-opt.updatetime = 250
+o.updatetime = 250
 
 -- wait for the next key of a mapping, like the : after q
-opt.timeoutlen = 300
+o.timeoutlen = 300
 
 -- the cmdline types like insert mode, so it gets the same bar cursor
-opt.guicursor = "n-v-sm:block,i-c-ci-ve:ver25,r-cr-o:hor20,t:block-blinkon500-blinkoff500-TermCursor"
+o.guicursor = "n-v-sm:block,i-c-ci-ve:ver25,r-cr-o:hor20,t:block-blinkon500-blinkoff500-TermCursor"
 
 -- default border for floating windows (hover, signature help, etc.)
-opt.winborder = "rounded"
+o.winborder = "rounded"
 
 -- split directions
-opt.splitbelow = true
-opt.splitright = true
-opt.wrap = false
-opt.ignorecase = true
-opt.smartcase = true
+o.splitbelow = true
+o.splitright = true
+o.wrap = false
+o.ignorecase = true
+o.smartcase = true
 
 -- tab settings
-opt.shiftwidth = 4
-opt.tabstop = 4
-opt.softtabstop = 4
-opt.expandtab = true
+o.shiftwidth = 4
+o.tabstop = 4
+o.softtabstop = 4
+o.expandtab = true
 
 -- always show 1 column of sign column (gitsigns, etc.)
-opt.signcolumn = "yes:1"
+o.signcolumn = "yes:1"
 
 -- true colors
-opt.termguicolors = true
+o.termguicolors = true
 
 -- hide the ~ on lines past the end of the buffer
-opt.fillchars = { eob = " " }
+o.fillchars = "eob: "
 
 -- undo history persists across restarts, in stdpath("state")/undo
-opt.undofile = true
+o.undofile = true
 
 -- :q with unsaved changes asks to save instead of failing
-opt.confirm = true
+o.confirm = true
 
 -- visual block can extend past the end of short lines
-opt.virtualedit = "block"
+o.virtualedit = "block"
 
 -- :s previews every matching line in a split, including off-screen ones
-opt.inccommand = "split"
+o.inccommand = "split"
 
 -- folding via treesitter. files open fully unfolded, use zc/zo/za to manage
-opt.foldmethod = "expr"
-opt.foldexpr = "v:lua.vim.treesitter.foldexpr()"
-opt.foldenable = true
-opt.foldlevel = 99
-opt.foldlevelstart = 99
+o.foldmethod = "expr"
+o.foldexpr = "v:lua.vim.treesitter.foldexpr()"
+o.foldenable = true
+o.foldlevel = 99
+o.foldlevelstart = 99
 
 -- filetypes Neovim doesn't detect on its own or detects as something else, like .tex, which it would often call plaintex
 -- hujson gets jsonc so jsonls, prettier, and colorizer apply
