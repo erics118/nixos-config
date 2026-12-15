@@ -189,7 +189,8 @@ in
                 client.succeed(f"curl -sf --max-time 30 -x socks5h://127.0.0.1:{port} http://100.100.1.1/ | grep -q through-vpn")
 
             # a probe without the reality key gets the target site
-            client.succeed("curl -sfk --max-time 10 --resolve target.test:443:$(getent hosts server | cut -d' ' -f1) https://target.test/ | grep -q target-site")
+            # ipv4 only, like the 443 redirect
+            client.succeed("curl -4 -sfk --max-time 10 --connect-to target.test:443:server:443 https://target.test/ | grep -q target-site")
           '';
         };
     };
