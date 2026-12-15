@@ -4,10 +4,12 @@
 
 set -euo pipefail
 
-usage="Usage: scratch
+usage="Usage: scratch [TOPIC]
        scratch rm [DIR]
 
-  Make ~/dev/scratch/<date-time> as a git repo, print its path, and in zsh cd into it.
+  Make ~/dev/scratch/<date>-TOPIC as a git repo and print its path.
+  TOPIC is lowercase letters, digits, and dashes.
+  Without TOPIC, make ~/dev/scratch/<date-time>, and in zsh cd into it.
   From its top folder, mvproj NAME keeps it as ~/dev/NAME.
 
   rm moves DIR, a folder directly in ~/dev/scratch, to the trash and kills tmux sessions in it,
@@ -21,8 +23,20 @@ die() {
 }
 
 case ${1-} in
-'')
-  dir=$HOME/dev/scratch/$(date +%Y-%m-%d-%H%M%S)
+-h | --help)
+  echo "$usage"
+  exit
+  ;;
+rm) [[ $# -le 2 ]] || die "too many arguments" ;;
+*)
+  [[ $# -le 1 && ${1-} =~ ^([a-z0-9][a-z0-9-]*)?$ ]] || {
+    echo "$usage" >&2
+    exit 1
+  }
+  name=$(date +%Y-%m-%d-%H%M%S)
+  [[ -z ${1-} ]] || name=$(date +%F)-$1
+  dir=$HOME/dev/scratch/$name
+  [[ ! -e $dir ]] || die "already exists: $dir"
   mkdir -p "$dir"
   git -C "$dir" init -q
   # trust it for claude, which keys trust on the repo root (docs: permissions, workspace trust)
@@ -33,15 +47,6 @@ case ${1-} in
   fi
   echo "$dir"
   exit
-  ;;
--h | --help)
-  echo "$usage"
-  exit
-  ;;
-rm) [[ $# -le 2 ]] || die "too many arguments" ;;
-*)
-  echo "$usage" >&2
-  exit 1
   ;;
 esac
 
