@@ -51,8 +51,8 @@ Merge rules:
 ## Gotchas
 
 - The script refuses an `OUT` whose `threads/` holds `.md` files. That is the older md-only layout
-  (`threads/NNNN.md` plus `ed all threads.md`), which `~/dev/cornell/cs3780/ed` still uses. Write to
-  a new folder, or ask the user before migrating that one.
+  (`threads/NNNN.md` plus `ed all threads.md`). Write to a new folder, or ask the user before
+  migrating that one.
 - Gaps in thread numbers are normal: deleted threads and other people's private threads are not
   listed.
 - `files/` holds older duplicates from earlier naming schemes: spaces turned to `_`
