@@ -86,8 +86,9 @@
           fi
           # two lock prs can each pass ci and merge into a combination ci never built
           sha=$(runuser -u eric -- git -C ${checkout} rev-parse HEAD)
-          if ! curl -sf "https://api.github.com/repos/erics118/nixos-config/actions/workflows/check.yml/runs?head_sha=$sha&status=success" \
-            | jq -e '.total_count > 0' >/dev/null; then
+          # github's status=success filter can miss a run that passed, so filter here
+          if ! curl -sf "https://api.github.com/repos/erics118/nixos-config/actions/workflows/check.yml/runs?head_sha=$sha" \
+            | jq -e 'any(.workflow_runs[]; .conclusion == "success")' >/dev/null; then
             echo "check.yml has not passed on $sha; refusing to deploy" >&2
             exit 1
           fi
