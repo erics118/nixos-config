@@ -1,6 +1,7 @@
 {
   # censorship-resistant vpn for phones in china: vless+reality over tcp (xray) and hysteria2 over udp (sing-box)
   # xray serves reality because it probes the target's maxUselessRecords (xray 26.3.27), sing-box's uTLS does not
+  # the phone profile and the notes are in the private repo's vpn/ folder
   flake.modules.nixos.vpn-server =
     {
       config,
@@ -81,6 +82,8 @@
                 streamSettings = {
                   network = "raw";
                   security = "reality";
+                  # cubic, the kernel default, crawls when the long path from china loses packets
+                  sockopt.tcpCongestion = "bbr";
                   realitySettings = {
                     target = "${cfg.realityTarget}:443";
                     serverNames = [ cfg.realityTarget ];
