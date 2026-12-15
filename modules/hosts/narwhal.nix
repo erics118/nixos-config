@@ -65,6 +65,18 @@ in
     # persistent machine-check, memory, pcie error log
     hardware.rasdaemon.enable = true;
 
+    # a runaway job in an ssh or rex session hits this cap instead of exhausting the host
+    # the desktop runs under user@.service, outside these scopes
+    # no swap, since zram uses ram the cap does not count
+    systemd.units."session-.scope" = {
+      overrideStrategy = "asDropin";
+      text = ''
+        [Scope]
+        MemoryMax=8G
+        MemorySwapMax=0
+      '';
+    };
+
     # cyberpower CP850PFCLCD on usb, shuts narwhal down on low battery
     # upsd listens on localhost only, so the password can sit in the store
     power.ups = {
