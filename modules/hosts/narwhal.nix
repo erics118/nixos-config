@@ -39,6 +39,8 @@ in
 
     networking.hostName = "narwhal";
 
+    vpnServer.natPmp443 = true;
+
     # the fios ip is dynamic, and the vpn clients reach narwhal through the router's port forwards by this name
     # the default dns-only record matters, since cloudflare's proxy carries neither reality nor hysteria2
     services.cloudflare-dyndns = {

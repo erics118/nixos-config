@@ -2,7 +2,12 @@
   # censorship-resistant vpn for phones in china: vless+reality over tcp (xray) and hysteria2 over udp (sing-box)
   # xray serves reality because it probes the target's maxUselessRecords (xray 26.3.27), sing-box's uTLS does not
   flake.modules.nixos.vpn-server =
-    { config, lib, ... }:
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
     let
       cfg = config.vpnServer;
       ph = config.sops.placeholder;
@@ -24,6 +29,11 @@
           type = lib.types.bool;
           default = false;
           description = "Redirect tcp and udp 443 arriving off the tailnet to the vpn port, on a host with no router to map 443";
+        };
+        natPmp443 = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          description = "Keep the router forwarding tcp and udp 443 to the vpn port over nat-pmp, on a host behind one";
         };
         realityTarget = lib.mkOption {
           type = lib.types.str;
@@ -126,6 +136,24 @@
             ];
             outbounds = [ { type = "direct"; } ];
           };
+        };
+
+        # each forward is an hour's lease, and a router reboot drops it
+        # only the timer starts this, so a dead router can't fail a switch and roll it back
+        systemd.services.vpn-port-forward = lib.mkIf cfg.natPmp443 {
+          description = "forward port 443 on the router to the vpn port";
+          startAt = "*:0/5";
+          path = [ pkgs.libnatpmp ];
+          serviceConfig = {
+            Type = "oneshot";
+            DynamicUser = true;
+          };
+          # the router may grant another port when 443 is taken, so check which one it mapped
+          script = ''
+            for proto in tcp udp; do
+              natpmpc -a 443 ${toString cfg.port} $proto 3600 | grep -F "Mapped public port 443 "
+            done
+          '';
         };
 
         networking.firewall = {
