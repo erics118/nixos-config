@@ -7,7 +7,7 @@ function M.is_file_backed_buffer(bufnr)
         return false
     end
 
-    local uri = vim.uri_from_bufnr(bufnr)
+    local uri = vim.uri.from_buf(bufnr)
     return uri ~= nil and vim.startswith(uri, "file://")
 end
 

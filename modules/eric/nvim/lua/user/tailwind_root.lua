@@ -4,10 +4,12 @@ return function(bufnr, on_dir)
             return false
         end
 
-        return deps.tailwindcss ~= nil
-            or vim.iter(vim.tbl_keys(deps)):any(function(name)
-                return vim.startswith(name, "@tailwindcss/")
-            end)
+        for name in pairs(deps) do
+            if name == "tailwindcss" or vim.startswith(name, "@tailwindcss/") then
+                return true
+            end
+        end
+        return false
     end
 
     local bufname = vim.api.nvim_buf_get_name(bufnr)
