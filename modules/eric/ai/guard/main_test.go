@@ -14,8 +14,11 @@ func decide(t *testing.T, harness string, checks ...string) string {
 }
 
 // claude sends Agent for a subagent, and the Claude in Chrome tools by their MCP names
-var knownTools = []string{"Agent", "Bash", "Edit", "Monitor", "Read", "Write", "mcp__claude-in-chrome__browser_batch",
-	"mcp__claude-in-chrome__navigate"}
+var knownTools = []string{"Agent", "Bash", "Edit", "Monitor", "Read", "Write", "mcp__claude-artifacts__copy_asset",
+	"mcp__claude-artifacts__copy_file", "mcp__claude-artifacts__create_from_type", "mcp__claude-artifacts__edit_version",
+	"mcp__claude-artifacts__publish_files", "mcp__claude-artifacts__publish_version", "mcp__claude-artifacts__upload_asset",
+	"mcp__claude-in-chrome__browser_batch", "mcp__claude-in-chrome__navigate", "mcp__claude_ai_Claude_Docs__batch",
+	"mcp__claude_ai_Claude_Docs__create", "mcp__claude_ai_Claude_Docs__update"}
 
 func TestPanickingCheckDenies(t *testing.T) {
 	saved := preChecks

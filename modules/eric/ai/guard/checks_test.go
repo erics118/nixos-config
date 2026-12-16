@@ -690,6 +690,21 @@ var cases = map[string][]group{
 			{"url": "https://www.google.com/search?q=docs.google.com"}, {"url": "https://github.com"}, {"url": "back"},
 			{"url": "https://maps.google.com"}, {"url": "https://example.com/mail.google.com"}}},
 	},
+	// the case table sends no transcript, so no ask can be read. TestUnaskedArtifact covers the rest
+	"block-commit-style": {
+		{want: "allow", cmds: []string{"git commit -m 'fix sketchybar'"}},
+		{want: "deny", reason: "sentences", cmds: []string{"git commit -m 'fix sketchybar\n\nIt broke on 27.2.'"}},
+	},
+	"block-scratchpad": {
+		{want: "allow", cmds: []string{"echo x > .eric/scratch/eric-agent-scratch-2026-01-01-x/a.txt", "cat /private/tmp/claude-501/s/1/scratchpad/a.txt"}},
+		{want: "deny", reason: "new-scratch.sh", cmds: []string{"echo x > /private/tmp/claude-501/s/1/scratchpad/a.txt",
+			"mkdir -p /tmp/claude-501/s/1/scratchpad/y", "cd /private/tmp/claude-501/s/1/scratchpad && echo x > a.txt",
+			"cp tracked.txt /private/tmp/claude-501/-Users-x/abc/scratchpad/"}},
+		{want: "deny", reason: "new-scratch.sh", files: []string{"/private/tmp/claude-501/s/1/scratchpad/a.py"}, content: "x"},
+	},
+	"block-unasked-artifact": {
+		{tool: "mcp__claude-artifacts__publish_version", want: "deny", reason: "do not retry", inputs: []map[string]any{{"content": "x"}}},
+	},
 	"block-agent-commit": {
 		{want: "deny", cmds: []string{"git status --short\ngit commit -m x", "direnv exec . git commit -m x", `bash -c "git commit -m x"`,
 			"git -c 'alias.c=commit -m x' c", "git -calias.c=commit c", "bash -c 'echo \"a\nb\"\ngit commit -m x'", "git pull",

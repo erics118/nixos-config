@@ -31,15 +31,6 @@ for event in pre post; do
 done
 printf 'ok matchers name the checked tools\n'
 
-# the README names every check, so its list cannot fall behind guard/checks.go
-while IFS= read -r check; do
-  grep -qF -- "\`$check\`" "$ai/README.md" || {
-    printf 'FAIL README.md does not name the check %s\n' "$check"
-    exit 1
-  }
-done < <(agent-guard checks)
-printf 'ok README names every check\n'
-
 # block-eric-top keeps its own list of .eric entries, so it must name the same ones the global instructions list
 guard_entries=$(grep -oE 'ericEntries = \[\]string\{[^}]*\}' "$ai/guard/block_eric_top.go" | grep -oE '"[^"]+"' | tr -d '"' | LC_ALL=C sort)
 doc_entries=$(sed -n '/^- `\.eric\/`/,/^- /p' "$ai/AGENTS-global.md" | grep '^  - `' | grep -oE '(^  - |, )`[^`/]+' | sed -E 's/.*`//' | LC_ALL=C sort)

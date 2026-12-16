@@ -41,12 +41,14 @@ var preChecks = []preCheck{
 	{meta{"ask-defaults-write", shellTools}, askDefaultsWrite},
 	{meta{"ask-system-switch", shellTools}, askSystemSwitch},
 	{meta{"block-agent-commit", shellTools}, blockAgentCommit},
+	{meta{"block-commit-style", shellTools}, blockCommitStyle},
 	{meta{"block-agent-push", shellTools}, blockAgentPush},
 	{meta{"block-gh-write", shellTools}, blockGhWrite},
 	{meta{"block-smart-punct", append(slices.Clone(shellTools), fileTools...)}, blockSmartPunct},
 	{meta{"block-git-config-edit", append(slices.Clone(shellTools), fileTools...)}, blockGitConfigEdit},
 	{meta{"block-hook-bypass", append(slices.Clone(shellTools), fileTools...)}, blockHookBypass},
 	{meta{"block-eric-top", append(slices.Clone(shellTools), fileTools...)}, blockEricTop},
+	{meta{"block-scratchpad", append(slices.Clone(shellTools), fileTools...)}, blockScratchpad},
 	{meta{"block-shell-edit", shellTools}, blockShellEdit},
 	{meta{"block-sudo-probe", shellTools}, blockSudoProbe},
 	{meta{"block-exec-flags", shellTools}, blockExecFlags},
@@ -57,6 +59,7 @@ var preChecks = []preCheck{
 	{meta{"warn-nix-shell-installed", shellTools}, warnNixShellInstalled},
 	{meta{"block-write-tracked", []string{"Write"}}, blockWriteTracked},
 	{meta{"block-browser-url", []string{"mcp__claude-in-chrome__navigate", "mcp__claude-in-chrome__browser_batch"}}, blockBrowserURL},
+	{meta{"block-unasked-artifact", artifactTools}, blockUnaskedArtifact},
 }
 
 var postChecks = []postCheck{
