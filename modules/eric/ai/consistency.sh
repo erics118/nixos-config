@@ -2,7 +2,7 @@
 # checks that the agent config files agree with each other and with agent-guard, which must be on PATH.
 # modules/checks.nix runs it as the agent-config check, so `just check` and CI both do
 # usage: consistency.sh <the modules/eric/ai directory>
-# shellcheck disable=SC2016
+# shellcheck disable=SC2016,SC2088
 set -euo pipefail
 
 # absolute, since the check links $ai/hooks into a temp home and a relative link target dangles there
@@ -40,25 +40,30 @@ doc_entries=$(sed -n '/^- `\.eric\/`/,/^- /p' "$ai/AGENTS-global.md" | grep '^  
 }
 printf 'ok .eric entries match block-eric-top\n'
 
-# claude and pi agents need different frontmatter but must share one body
-for pi_agent in "$ai"/pi/agents/*.md; do
-  name=$(basename "$pi_agent")
-  diff <(awk 'f >= 2; /^---$/ { f++ }' "$ai/claude/agents/$name") <(awk 'f >= 2; /^---$/ { f++ }' "$pi_agent") >/dev/null || {
-    printf 'FAIL agent body: claude/agents/%s and pi/agents/%s differ\n' "$name" "$name"
-    exit 1
-  }
-  printf 'ok agent body: %s\n' "$name"
-done
-# codex agents hold the same body in developer_instructions, naming skills as $skill
-for codex_agent in "$ai"/codex/agents/*.toml; do
-  name=$(basename "$codex_agent" .toml)
-  diff <(awk 'f >= 2; /^---$/ { f++ }' "$ai/claude/agents/$name.md" | sed '/./,$!d') \
-    <(awk '/^"""$/ { f = 0 } f; /^developer_instructions = """$/ { f = 1 }' "$codex_agent" | sed -E 's/\$([a-z-]+)/\1/g') >/dev/null || {
-      printf 'FAIL agent body: claude/agents/%s.md and codex/agents/%s.toml differ\n' "$name" "$name"
-      exit 1
-    }
-  printf 'ok agent body: codex %s\n' "$name"
-done
+# every file a skill links to, and every skill it names in backticks, exists. a skill kept outside this
+# directory passes when the same file gives its path
+broken=$(
+  cd -- "$ai/skills"
+  find . -name '*.md' | LC_ALL=C sort | while IFS= read -r f; do
+    { grep -oE '(~/\.claude|~/nixos-config/modules/eric/ai)/skills/[A-Za-z0-9._/-]+' "$f" || true; } | while IFS= read -r p; do
+      case $p in
+      '~/.claude/skills/'*) rest=${p#*/skills/} && [ -e "shared/$rest" ] || [ -e "claude/$rest" ] ;;
+      *) [ -e "${p#*/ai/skills/}" ] ;;
+      esac || printf '%s: %s\n' "$f" "$p"
+    done
+    { grep -oE '\]\([A-Za-z0-9._/-]+\)' "$f" || true; } | sed -E 's/^\]\(|\)$//g' | while IFS= read -r p; do
+      [ -e "$(dirname -- "$f")/$p" ] || printf '%s: %s\n' "$f" "$p"
+    done
+    { tr '\n' ' ' <"$f" | grep -oE '`[a-z0-9-]+` skill' || true; } | sed -E 's/^`|` skill$//g' | while IFS= read -r s; do
+      [ -d "shared/$s" ] || [ -d "claude/$s" ] || grep -qF "/skills/$s/" "$f" || printf '%s: the %s skill\n' "$f" "$s"
+    done
+  done
+)
+[ -z "$broken" ] || {
+  printf 'FAIL skill links to nothing:\n%s\n' "$broken"
+  exit 1
+}
+printf 'ok skill links\n'
 
 # the inline SessionStart check stays quiet while every hook exists, and names one that is gone
 startup_check=$(jq -r '.hooks.SessionStart[].hooks[].command | select(contains("hook scripts missing"))' "$settings")

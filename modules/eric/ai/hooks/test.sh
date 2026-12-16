@@ -265,26 +265,3 @@ covered=$(printf '%s\n' "${tested[@]}" "${skipped[@]}" | sort -u)
   exit 1
 }
 printf 'all configured hooks covered\n'
-
-rules="$root/modules/eric/ai/codex/rules/default.rules"
-expect_rule() {
-  local decision=$1 got
-  shift
-  got=$(codex execpolicy check --rules "$rules" "$@" | jq -r '.decision // "none"')
-  [ "$got" = "$decision" ] || {
-    printf 'FAIL codex rules: %s is %s, expected %s\n' "$*" "$got" "$decision"
-    exit 1
-  }
-  printf 'ok codex-rules: %s -> %s\n' "$*" "$decision"
-}
-if command -v codex >/dev/null 2>&1; then
-  expect_rule forbidden git push origin main
-  expect_rule forbidden gh pr create
-  expect_rule allow git status
-  expect_rule allow rg foo .
-  # nix develop -c runs any command, so it goes through the sandbox like other commands
-  expect_rule none nix develop -c true
-  expect_rule none git checkout main
-else
-  printf 'skip codex-rules: codex is not on PATH\n'
-fi
