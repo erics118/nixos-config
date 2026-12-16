@@ -19,7 +19,7 @@ func warnNixShellInstalled(h *hook) decision {
 		if !c.NixShelled() || p == "" || p == shell.Unknown || strings.Contains(p, "/") || shell.IsShell(p) {
 			continue
 		}
-		if path, err := exec.LookPath(p); err == nil && userInstalled(path) {
+		if path, err := exec.LookPath(p); err == nil && userInstalled(path) && !slices.Contains(found, p+" ("+path+")") {
 			found = append(found, p+" ("+path+")")
 		}
 	}

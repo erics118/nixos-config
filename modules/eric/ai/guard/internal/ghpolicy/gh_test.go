@@ -47,12 +47,14 @@ func TestGHReads(t *testing.T) {
 		"gh api repos/o/r/pulls", "gh api -X GET search/code -f q=x", "gh api --method=get search/code -F q=x",
 		"gh api -XGET search/code -fq=x", "gh api graphql -f query={a}", "gh auth status", "gh status",
 		"gh search code x", "gh skills show o/r", "gh attestation verify f", "gh agent list",
+		"gh api markdown -f text=x", "gh api -X POST markdown --input -", "gh api /markdown/raw --input f",
 	}
 	writes := []string{
 		"gh pr merge 1", "gh pr comment 1 --body --help", "gh --body api pr merge 5", "gh event listen --resource x",
 		"gh issue develop 1", "gh repo set-default o/r", "gh notify", "gh notify -s -r", "gh actions-lock",
 		"gh api -X DELETE repos/o/r", "gh api repos/o/r/issues -f title=x", "gh api graphql -f query=mutation{x}",
 		"gh api graphql -f query=$Q", "gh pr frob", "gh co 1", "gh codespace ports forward 80:80", "gh dash",
+		"gh api -X DELETE markdown", "gh api -X $M markdown", "gh api $E -f text=x", "gh api repos/o/r/markdown -f text=x",
 		"gh config clear-cache", "gh extension browse", "gh copilot", "gh pr --repo o/r merge 5",
 	}
 	for _, c := range reads {

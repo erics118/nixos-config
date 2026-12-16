@@ -155,7 +155,9 @@ func checkOnce(h *hook, checks []preCheck) decision {
 		if err != nil {
 			return deny(fmt.Sprintf("The guard hooks could not parse this command, so they could not check it: %v. Rewrite it in plain bash syntax.", err))
 		}
-		if i := slices.IndexFunc(h.calls, func(c shell.Call) bool { return c.Hidden != "" }); i >= 0 {
+		if i := slices.IndexFunc(h.calls, func(c shell.Call) bool {
+			return c.Hidden != "" && (!shell.OnlyUnclear(c.Hidden) || h.risky())
+		}); i >= 0 {
 			return deny(h.calls[i].Hidden)
 		}
 	}

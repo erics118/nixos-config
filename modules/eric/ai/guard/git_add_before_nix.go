@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"fmt"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -18,6 +19,7 @@ var nixWord = regexp.MustCompile(`(^|\W)(nix|nh|darwin-rebuild|nixos-rebuild|hom
 // so a new module, config file, or skill is silently invisible and the change appears to do nothing.
 // a warning, not a block, since the miss is recoverable (git add -N and rerun)
 func gitAddBeforeNix(h *hook) decision {
+	// by flake, whether every untracked file was counted, or only those a dev shell is built from
 	checked := map[string]bool{}
 	note, asking := "", false
 	for _, c := range h.calls {
@@ -25,6 +27,7 @@ func gitAddBeforeNix(h *hook) decision {
 		if c.Moved && len(c.Dirs()) == 0 {
 			continue
 		}
+		devShell := c.Program() == "nix" && slices.Contains([]string{"develop", "shell"}, shell.At(shell.NixCommand(c.Argv), 0))
 		for _, dir := range h.paths(c, ".") {
 			if !evaluatesFlake(h, c, dir) {
 				continue
@@ -35,11 +38,11 @@ func gitAddBeforeNix(h *hook) decision {
 				if !workspace.IsDir(flake) {
 					flake = dir
 				}
-				if checked[flake] {
+				if all, seen := checked[flake]; all || (seen && devShell) {
 					continue
 				}
-				checked[flake] = true
-				if untracked := untrackedInFlake(flake); untracked != "" {
+				checked[flake] = !devShell
+				if untracked := untrackedInFlake(flake, devShell); untracked != "" {
 					note = "Untracked files are invisible to flake eval. If your change should take effect, stage only the files you created, not their content, with git add -N: " + untracked + ". Stage nothing unrelated. Staging is not permission to commit."
 					asking = asking || isSwitch(h, c, dir)
 				}
@@ -57,14 +60,30 @@ func gitAddBeforeNix(h *hook) decision {
 	return decision{}
 }
 
-// untrackedInFlake is the untracked files of the repo that holds flake, space-separated, or "" when there are
-// none or the repo has no flake.nix at its top
-func untrackedInFlake(flake string) string {
+// the note names this many files, since a repo can hold hundreds
+const maxUntracked = 8
+
+// untrackedInFlake names the untracked files of the repo that holds flake, .nix files first, or "" when there are
+// none or the repo has no flake.nix at its top. a dev shell is built only from .nix files and flake.lock
+func untrackedInFlake(flake string, devShell bool) string {
 	root := workspace.GitOut(flake, "rev-parse", "--show-toplevel")
 	if root == "" || !workspace.IsFile(filepath.Join(root, "flake.nix")) {
 		return ""
 	}
-	return strings.ReplaceAll(workspace.GitOut(root, "ls-files", "--others", "--exclude-standard"), "\n", " ")
+	var nix, other []string
+	for f := range strings.SplitSeq(workspace.GitOut(root, "ls-files", "--others", "--exclude-standard"), "\n") {
+		switch {
+		case strings.HasSuffix(f, ".nix"):
+			nix = append(nix, f)
+		case f != "" && (!devShell || filepath.Base(f) == "flake.lock"):
+			other = append(other, f)
+		}
+	}
+	files := append(nix, other...)
+	if n := len(files) - maxUntracked; n > 0 {
+		return fmt.Sprintf("%s and %d more", strings.Join(files[:maxUntracked], " "), n)
+	}
+	return strings.Join(files, " ")
 }
 
 // flakePaths is where the local flakes a call evaluates live: each installable's or --flake's path, before any #,

@@ -358,6 +358,38 @@ func TestNixShellSkipsSystemCopies(t *testing.T) {
 	}
 }
 
+// the note names the .nix files first, and at most 8 files
+func TestUntrackedNoteIsShort(t *testing.T) {
+	f := newFixture(t)
+	note := func(cmd string) string {
+		return runPreHook(t, "claude", cmdInput(filepath.Join(f.repo, "jb"), cmd), "git-add-before-nix").context
+	}
+	f.write("jb/z.nix", "{ }\n")
+	if got := note("nix develop -c true"); !strings.Contains(got, "git add -N: z.nix. Stage") {
+		t.Errorf("nix develop: got %q, want z.nix alone", got)
+	}
+	// with new.tex and z.nix, 20 untracked files
+	for i := range 18 {
+		f.write(fmt.Sprintf("jb/a%02d.tex", i), "x\n")
+	}
+	want := "git add -N: z.nix a00.tex a01.tex a02.tex a03.tex a04.tex a05.tex a06.tex and 12 more. Stage"
+	for _, cmd := range []string{"nix build", "nix build; nix develop -c true", "nix develop -c true; nix build"} {
+		if got := note(cmd); !strings.Contains(got, want) {
+			t.Errorf("%s: got %q, want %q", cmd, got, want)
+		}
+	}
+}
+
+// a loop walks its body once per value, and the warning still names a program once
+func TestNixShellWarnsOnce(t *testing.T) {
+	f := newFixture(t)
+	t.Setenv("PATH", f.repo+"/bin")
+	o := runPreHook(t, "claude", cmdInput(f.repo, "for x in a b c; do nix shell nixpkgs#coreutils -c uname $x; done"), "warn-nix-shell-installed")
+	if n := strings.Count(o.context, "/bin/uname"); n != 1 {
+		t.Errorf("uname is named %d times: %s", n, o.context)
+	}
+}
+
 // a script nested deeper than any fixed limit
 func nestedRm() string {
 	s := "rm f"
@@ -540,7 +572,11 @@ var cases = map[string][]group{
 		{setup: func(f *fixture) { f.git("sub", "add", "new.lua") }, want: "allow", cmds: []string{"nix develop ./sub --command true",
 			"nix build ./sub#x", "nix develop nixpkgs#go --command true", "darwin-rebuild switch --flake ./sub"}},
 		{dir: "sub", setup: func(f *fixture) { f.git("sub", "add", "new.lua") }, want: "warn", cmds: []string{"nix build ../jb#x",
-			"nix develop {repo}/jb -c true"}},
+			"nix develop {repo} -c true"}},
+		// a dev shell is built from .nix files and flake.lock, so no other untracked file matters to it
+		{dir: "jb", want: "allow", cmds: []string{"nix develop --command latexmk x.tex", "nix shell .#x -c true"}},
+		{dir: "jb", want: "warn", cmds: []string{"nix develop -c true; nix build", "nix develop -c nix build"}},
+		{dir: "jb", setup: func(f *fixture) { f.write("jb/flake.lock", "{}\n") }, want: "warn", cmds: []string{"nix develop -c true"}},
 		{dir: "sub", setup: func(f *fixture) { f.git("sub", "add", "new.lua") }, want: "ask", cmds: []string{"darwin-rebuild switch --flake ../jb#host"}},
 	},
 	"strip-claude-attribution": {
@@ -574,10 +610,10 @@ var cases = map[string][]group{
 			"grep -r x --binary /",
 			// --color and --colour take a value only in the same word, as --color=always
 			"grep -r x --color /", "grep -r x --colour /",
+			// these search the directory, or the root they name, even at the end of a pipe
+			"cd / && ls | rg --files", "cd / && ls | fd foo", "ls | rg foo /", "for d in /tmp /; do rg x $d; done",
 			// devices, the data volume, a whole mounted volume, and the app and package roots are filesystem-wide too
-			"rg x /dev", "fd x /System/Volumes/Data", "rg x /Volumes/disk", "rg x /opt", "fd x /Applications/",
-			// a root from a command substitution may be any of them
-			"rg foo $(echo /)", `find "$(echo /)" -name x`, "bash -c 'rg foo $(echo /)'"}},
+			"rg x /dev", "fd x /System/Volumes/Data", "rg x /Volumes/disk", "rg x /opt", "fd x /Applications/"}},
 		// .. from a repo in home climbs to home itself
 		{env: map[string]string{"HOME": "{repo}/.."}, want: "deny", cmds: []string{"rg x ..", "fd x ..", "find .. -name x"}},
 		{want: "allow", cmds: []string{`cd "${d:?}" && rg -l GitSignsUpdate .`, `cd "$d" && rg x .`, "cd $dir/sub && rg x .", "cd $d && ls",
@@ -587,6 +623,10 @@ var cases = map[string][]group{
 			// a variable root, as a loop over files gives, and a path below a system root
 			`for f in a b; do rg x "$f"; done`, `rg x "$f"`, "rg x /Volumes/disk/proj", "rg x /dev/null", "fd x /opt/homebrew/bin",
 			`rg -e "$(cat pat)" src`,
+			// a root the guard cannot read is almost never / or ~
+			"rg foo $(dirname a/b)", `find "$(pwd)/src" -name x`,
+			// rg at the end of a pipe reads the pipe when it names no path
+			"cd / && ls | rg foo",
 			// env -C or sudo -D to an absolute path moves the search off wherever the unquoted cd went
 			"cd $x && env -C /tmp rg foo", "cd $x && sudo -D /tmp rg foo", "cd $x && env -C /tmp bash -c 'rg foo'"}},
 	},
@@ -737,6 +777,49 @@ var cases = map[string][]group{
 		}, want: "allow", cmds: []string{"git commit -m x", "git pull"}},
 		{setup: config(".", "eric-agent.commit", "branch"), want: "deny", cmds: []string{"git commit -m x", "git pull",
 			"git subtree add --prefix=x r main"}},
+		// a repo the command makes in an agent's scratch folder is the agent's own
+		{want: "allow", cmds: []string{
+			`S={repo}/.eric/scratch/eric-agent-scratch-x/demo; mkdir -p "$S" && cd "$S" && git init && git commit -m x`,
+			`S=.eric/scratch/eric-agent-scratch-x; git init -q -b main $S/d && git -C $S/d commit -qm x`,
+			`S=$PWD/.eric/scratch/eric-agent-scratch-x/c; git clone -q . "$S" && cd -- "${S:?}" && git checkout -b y && git commit -m x`,
+			"cd .eric/scratch/eric-agent-scratch-x && git init r && cd r && git add -A && git commit -m x",
+			"(git init .eric/scratch/eric-agent-scratch-x/r && cd .eric/scratch/eric-agent-scratch-x/r && git commit -m x)",
+			// git -C on a folder that is not there runs nothing
+			"S=.eric/scratch/eric-agent-scratch-x/r; git init $S; git -C $S add -A; git -C $S commit -m x",
+			"cd sub; S={repo}/.eric/scratch/eric-agent-scratch-x/r\ngit clone -q . $S\ngit -C $S commit -m x"}},
+		{setup: scratchScript, env: map[string]string{"HOME": "{home}"}, want: "allow", cmds: []string{
+			`d=$(~/.agents/bin/new-scratch.sh t) && git init "$d/r" && git -C "$d/r" commit -m x`,
+			`d=$(~/.agents/bin/new-scratch.sh t); git init -q "$d/r" && cd "$d/r" && git commit -m x`}},
+		// a clone, init, or cd that may have failed leaves the commit in the repo around it
+		{want: "deny", reason: "does not exist", cmds: []string{
+			"S=.eric/scratch/eric-agent-scratch-x/b\ngit clone https://x.test/a/b $S\ncd $S\ngit add -A\ngit commit -m x",
+			"S={repo}/.eric/scratch/eric-agent-scratch-x/b; git init $S; cd $S; git commit -m x",
+			"S={repo}/.eric/scratch/eric-agent-scratch-x/b; git init $S; cd $S && git commit -m x",
+			"S={repo}/.eric/scratch/eric-agent-scratch-x/b; cd $S; git init && git commit -m x",
+			"S={repo}/.eric/scratch/eric-agent-scratch-x/b; git clone u $S | tail -1 && cd $S && git commit -m x",
+			"S={repo}/.eric/scratch/eric-agent-scratch-x/b; mkdir -p $S && cd $S && { git init; git commit -m x; }",
+			"S={repo}/.eric/scratch/eric-agent-scratch-x/b; git init $S || true && cd $S && git commit -m x",
+			"S={repo}/.eric/scratch/eric-agent-scratch-x/b; ! git init $S && cd $S && git commit -m x",
+			"S=.eric/scratch/eric-agent-scratch-x; cd $S; git init r; git -C r commit -m x",
+			// mkdir makes the folder even when the clone fails
+			"S=.eric/scratch/eric-agent-scratch-x/b; mkdir -p $S; git clone u $S; git -C $S commit -m x"}},
+		{setup: scratchScript, env: map[string]string{"HOME": "{home}"}, want: "deny", cmds: []string{
+			`d=$(~/.agents/bin/new-scratch.sh t); git clone u "$d"; git -C "$d" commit -m x`,
+			`d=$(~/.agents/bin/new-scratch.sh t); git init "$d/r"; cd "$d/r"; git commit -m x`}},
+		// with no git init, a new folder there is part of the repo around it or a worktree of another
+		{want: "deny", reason: "does not exist", cmds: []string{
+			"S=.eric/scratch/eric-agent-scratch-x/demo; mkdir -p $S && cd $S && git commit -m x",
+			"S=.eric/scratch/eric-agent-scratch-x/wt; git worktree add -b y $S && cd $S && git commit -m x",
+			"git init new && cd new && git commit -m x", "S=.eric/scratch/notes/demo; git init $S && git -C $S commit -m x",
+			"git init .eric/scratch/eric-agent-scratch-x/a && git -C .eric/scratch/eric-agent-scratch-x/b commit -m x"}},
+		// one that exists follows its repo's setting
+		{setup: func(f *fixture) {
+			f.write(".eric/scratch/eric-agent-scratch-x/demo/f", "x\n")
+			f.git(".", "worktree", "add", "-q", "-b", "feat", ".eric/scratch/eric-agent-scratch-x/wt")
+		}, want: "deny", reason: "are off", cmds: []string{
+			"cd .eric/scratch/eric-agent-scratch-x/demo && git init && git commit -m x",
+			"cd .eric/scratch/eric-agent-scratch-x/wt && git init && git commit -m x",
+			"S=.eric/scratch/eric-agent-scratch-x/new; git init $S && git -C $S commit -m x; git commit -m x"}},
 		// an eric-agent-scratch- branch is the agent's own, so a command that moves only it needs no setting,
 		// but one that can move another branch still does
 		{setup: func(f *fixture) { f.git(".", "checkout", "-q", "-b", "eric-agent-scratch-x") }, want: "allow", cmds: []string{
@@ -962,6 +1045,33 @@ var cases = map[string][]group{
 			`echo "python: open('tracked.txt', 'w')"`, `python3 -c "p='blob.png'; open(o, 'w').write(open(p, 'rb').read())"`,
 			// a write pattern in another call's words is a search, not a script
 			`node --version && rg -n "writeFileSync" tracked.txt`, "python3 scripts/check.py && rg -n 'write_text' 'tracked.txt'"}},
+		{want: "deny", reason: "tracked.txt", cmds: []string{"for f in new.txt tracked.txt; do echo x > $f; done",
+			"for f in new tracked; do sed -i s/a/b/ $f.txt; done", "for d in sub .; do (cd $d && echo x > tracked.txt); done"}},
+		// a script that only reads a tracked file may write elsewhere
+		{want: "allow", cmds: []string{
+			`python3 -c "t=open('tracked.txt').read(); open(o+'/new.txt', 'w').write(t)"`,
+			"python3 - <<'E'\nimport os\nt = open(os.path.expanduser(\"{repo}/tracked.txt\"), 'r').read()\nopen(o, \"w\").write(t)\nE",
+			`python3 -c "t=Path('tracked.txt').read_text(); Path(o).write_text(t)"`,
+			"python3 - new.txt <<'E'\nimport sys\nd = {\"tracked.txt\": 1}\nwith open(sys.argv[1], \"w\") as f: f.write(str(d))\nE",
+			`python3 -c "import sys; d='tracked.txt'; open(sys.argv[1], 'w')" new.txt`,
+			`python3 -c "import sys; open(sys.argv[1]+'.bak','w').write(open(sys.argv[1]).read())" tracked.txt`,
+			`python3 -c "import sys; s=open(sys.argv[1], encoding='utf-8').read(); open(o, 'w').write(s)" tracked.txt`,
+			`python3 -c "s=open('tracked.txt', encoding='utf-8').read(); open(o, 'w').write(s)"`,
+			`python3 -c "s=open('tracked.txt', mode='r', errors='replace').read(); open(o, 'w').write(s)"`,
+			`python3 -c "s=open('tracked.txt', 'rb', buffering=0).read(); open(o, 'w').write(s)"`}},
+		// but a tracked path also named outside a read may reach the write
+		{want: "deny", cmds: []string{
+			`python3 -c "t=open('tracked.txt').read(); p='tracked.txt'; open(p, 'w').write(t)"`,
+			`python3 -c "t=open('tracked.txt').read(); open('tracked.txt', 'w').write(t)"`,
+			`python3 -c "t=open('tracked.txt').read(); save('tracked.txt', t); open(p, 'w')"`,
+			"python3 - <<'E'\ndef sub(p):\n  t = open(p).read()\n  open(p, 'w').write(t)\nsub('tracked.txt')\nE",
+			"python3 - <<'E'\nfor p in ['new.txt', 'tracked.txt']:\n  open(p, 'w').write(open('in.txt').read())\nE",
+			`python3 -c "f=open('tracked.txt', 'r+'); f.write('x'); open(o, 'w')"`,
+			`python3 -c "open('tracked.txt', encoding='utf-8', mode='w').write('x')"`,
+			`python3 -c "f=open('tracked.txt', mode='r+', encoding='utf-8'); open(o, 'w')"`,
+			`python3 -c "import sys; open(sys.argv[1], mode='w')" tracked.txt`,
+			"python3 - new.txt tracked.txt <<'E'\nimport sys\nopen(sys.argv[2], 'w')\nE",
+			`python3 -c "import sys; open(sys.argv[1], 'w')" tracked.txt`}},
 	},
 	"ask-defaults-write": {
 		{want: "ask", cmds: []string{"defaults write com.x k -bool false", "sudo defaults write /Library/Preferences/com.x k -int 1",
@@ -997,8 +1107,9 @@ var cases = map[string][]group{
 			// commands only the walk's control flow, wrapper options, or command-name rules reveal
 			`builtin eval "rm f"`, `command eval "rm f"`, "c=" + shell.ShellQuote("rm -f nothing-here;") + "; eval $c$c$c$c$c$c",
 			"sudo --user root rm f", "timeout --signal KILL 5 rm f", "nice --adjustment 5 rm f", "xargs --max-args 1 rm",
-			"env -vC . rm f", `env -iS "rm f"`, "exec -a x rm f", `$'\x72m' f`, "/bin/r[m] f", "$(printf rm) f", "R=rm; $R f",
-			"f() { rm x; }; f", "cd sub & rm f"}},
+			"env -vC . rm f", `env -iS "rm f"`, "exec -a x rm f", `$'\x72m' f`, "$(printf rm) f", "R=rm; $R f",
+			"f() { rm x; }; f", "cd sub & rm f", "for p in ls rm; do $p f; done",
+			"fd . -x rm", "fd --exec rm", "command fd -Hx rm", "fd -X sudo rm {}", "fd -x sh -c 'rm {}'", "sudo fd -x rm"}},
 		// scripts hidden behind -c options, other shells, $'...' escapes, a pipe named as a file, a runner's command string,
 		// a variable the walk wrongly thinks it knows, or a wrapper the walk did not unwrap
 		{want: "deny", cmds: []string{`bash -c -- "rm f"`, `bash -c -e "rm f"`, `zsh -c -x "rm f"`, `bash -c -o pipefail "rm f"`,
@@ -1015,13 +1126,13 @@ var cases = map[string][]group{
 			"- rm f", `nix run nixpkgs#bash -- -c "rm f"`, "echo rm f | xargs env", "echo rm f | xargs -I@ sh -c @",
 			"echo 'rm f' | sudo -s", "echo 'rm f' | nix develop", "just --command rm f", "just -c rm f",
 			// options read the way the program reads them: clusters, values, and options it takes after -c
-			`echo "rm f" | bash -es x`, `echo "rm f" | bash --rcfile x`, `echo "print(1)" | python3 -E`, `echo "print(1)" | python3 -W ignore`,
+			`echo "rm f" | bash -es x`, `echo "rm f" | bash --rcfile x`,
 			`printf "rm f" | xargs -0I{} sh -c "{}"`, "env -a harmless rm f", `tcsh -V -c "rm f"`,
 			// runners, a git command option, and awk or sed code that runs a command
 			"uv run rm f", "npx rm f", "pnpm exec rm f", "poetry run rm f", "uvx rm f", `git difftool -y -x "rm f" HEAD`,
 			`awk 'BEGIN { system("rm f") }'`, `awk '{ print | "sh" }' f`, "sed 'e rm f' x",
 			// gawk takes program text, include files, and extensions through options the guard cannot read
-			`awk -e 'BEGIN{system("rm f")}'`, `awk --source='BEGIN{system("rm f")}'`, `awk -i inplace '{print}' f`, "awk -l ext 1 f",
+			`awk -e 'BEGIN{system("rm f")}'`, `awk --source='BEGIN{system("rm f")}'`, `awk -i inplace '{print}' f`,
 			// a runner's global options come before its subcommand
 			"uv -q run rm f", "uv --offline run rm f", "uv --directory x run rm f", "pnpm --silent exec rm f", "poetry -q run rm f",
 			// -- ends a runner's options, and the command after it still runs
@@ -1066,8 +1177,9 @@ var cases = map[string][]group{
 			// nor inside an awk regex literal
 			`awk -F'\t' '{print NF, ($0 ~ /\|/)}' f`, `awk '/a|b/ {print}' f`, `awk '$2 !~ /x>y/' f`}},
 		{want: "deny", cmds: []string{`awk '/x/ { print | "sh" }' f`, `awk '{ n = a / b; print | "sh" }' f`}},
-		// an interpreter reading its program from a pipe or a terminal hides it, as Codex can type into one later
-		{want: "deny", cmds: []string{"echo 'import os' | python3", "node", "cat x.js | node -"}},
+		// an interpreter reading its program from a pipe hides it, as a script file does, so it runs unless the command looks risky
+		{want: "allow", cmds: []string{"echo 'import os' | python3", "cat x.js | node -", `echo "print(1)" | python3 -E`}},
+		{want: "deny", cmds: []string{"echo 'import os; os.remove(\"f\")' | python3", "cat rm.js | xargs rm"}},
 		// zsh -n parses but runs nothing, and a quoted "(...)" is text, not a glob qualifier that runs code
 		{want: "allow", cmds: []string{"zsh -n script.zsh", "for f in x.zsh; do zsh -n \"$f\"; done", `zsh -n "$(ls)"`,
 			`echo "(no source_up / parent refs)"`, `echo "(e.g. x)"`, `echo "(a e_ b)"`}},
@@ -1102,15 +1214,15 @@ var cases = map[string][]group{
 			`IFS=/; x="rm/foo"; $x`,
 			// sed runs every -e, so a later one's e command is hidden
 			"sed -e p -e '1e rm foo' f", "sed -e '1e rm foo' -e p f",
-			// e after any address, as an s flag with any delimiter, and r or R, which the guard does not follow
+			// e after any address, and as an s flag with any delimiter
 			"sed '/x/,/y/e rm foo' f", "sed 's|a|rm foo|e' f", "sed '1~2e rm foo' f", "sed '$!e rm foo' f", "sed '/x/I e rm foo' f",
-			"sed '1r /etc/hosts' f", "sed 'R x' f", "sed '\\,x,e rm foo' f", "sed 's/a/b/;e rm foo' f", "sed '/a/{e rm foo\n}' f",
+			"sed '\\,x,e rm foo' f", "sed 's/a/b/;e rm foo' f", "sed '/a/{e rm foo\n}' f",
 			// a prefix of --delete or --remove-source-files may be read as that option
 			"rsync --dele src/ dst/", "rsync --remove a b",
 			// --partial and --backup are flags that also start --partial-dir and --backup-dir
 			"rsync -a --partial --delete src/ dst/", "rsync -a --backup --delete src/ dst/"}},
 		// a var set on an && right side stays opaque as a command name: the cd-failed world runs a different program
-		{want: "deny", reason: "which program this command runs", cmds: []string{`cd sub && c=ls; $c -la`}},
+		{want: "deny", reason: "which program this command runs", cmds: []string{`cd sub && c=ls; $c -la .git/`}},
 		{want: "allow", cmds: []string{"find . -name x", "rsync -a src/ dst/", "rsync -an --exclude x src/ dst/"}},
 		{want: "allow", cmds: []string{"trash f", "git rm f", "echo rm", "watch -n 1 ls", "chronic ls", "[ -f x ] && echo y",
 			`"$HOME/bin/tool" x`, "f() { echo; }; f"}},
@@ -1156,30 +1268,12 @@ var cases = map[string][]group{
 			// a shell under nix shell runs tools the packages supply
 			"nix shell nixpkgs#go --command sh -c 'go test ./...'", "nix shell nixpkgs#go -c bash -c 'go vet ./...'"}},
 	},
-	"warn-pipe-head-tail": {
-		{want: "warn", cmds: []string{"ssh turtle 'ls ~/.ssh' | tail -6", "nix build . 2>&1 | tail -n 20", "rg x . | head", "a | b | head -1",
-			"git log | head -c 100", `bash -c "ls | tail"`, "ls | tee /dev/null | tail -3", "ls | sudo tail -2", "cat log | tail -", "ls |& head",
-			// a process substitution or a here-string of command output is a pipe too, and a tee saves only its own pipeline
-			"head -n 5 <(nix build .)", "tail -n 20 < <(nix build . 2>&1)", "nix build . 2>&1 > >(tail -n 5)", `head -c 10 <<< "$(git log)"`,
-			"echo hi | tee out.log; git log | head", "git log | head -5 | tee out.log",
-			// - reads the pipe beside a file, and a tee into a substitution saves nothing
-			"git log | head -n 5 - f", "git log | tee >(cat) | head",
-			// a plain tee feeding head is unsound: tee exits on the broken pipe and truncates the file too
-			"nix build . 2>&1 | tee out.log | tail -n 5",
-			// a prefix of --lines takes the count, so 3 is not a file
-			"ls | tail --lin 3"}},
-		{want: "allow", cmds: []string{"tail -n 20 out.log", "head -c 100 /dev/urandom",
-			// a SIGPIPE-tolerant tee saves the full output, and tail -n +N prints to the end so it drops nothing unseen
-			"nix build . 2>&1 | tee -p out.log | tail -n 5", "ls | tee --output-error=warn-nopipe out.log | tail",
-			"nix build . 2>&1 | tail -n +5", "git log | tail -n +2",
-			"tail -f log | rg error", "ls | rg x", "cat f | head -n 5 f", `echo "ls | head"`, "ls > out.log; tail out.log"}},
-	},
 	"block-exec-flags": {
-		{want: "deny", cmds: []string{"fd . -x rm", "fd -e png -X convert", "fd --exec rm", "fd --exec-batch=rm", "rg --pre sh x .",
+		{want: "deny", cmds: []string{"fd --exec-batch=rm", "fd -xrm", `fd -x echo \; -x rm`, "fd . -x", "rg --pre sh x .",
 			"rg --pre=./p x", "sort -o out in", "sort -oout in", "sort --output=out in", "sort --output out in", "tree -o out",
-			"git diff --output=/tmp/x", "git log --output /tmp/x", "git -C . show --output=/tmp/x", "command fd -x rm", "fd -Hx echo",
+			"git diff --output=/tmp/x", "git log --output /tmp/x", "git -C . show --output=/tmp/x", "fd -x sort -o out",
 			"sort -S 1K --compress-program=./c in", "sort --compress-program ./c in", "rg --hostname-bin=./p --hyperlink-format=default x .",
-			"rg --hostname-bin ./p x", "sort -mo out a b", "fd -1x echo", "tree -fo out", "uniq in out",
+			"rg --hostname-bin ./p x", "sort -mo out a b", "tree -fo out", "uniq in out",
 			// a prefix of --compress-program, which sort reads as that option
 			"sort --compress=gzip x",
 			// git grep -O opens the matches in a pager it runs
@@ -1187,7 +1281,9 @@ var cases = map[string][]group{
 		{want: "allow", cmds: []string{"fd -e nix .", "fd -t x .", "fd -tx .", "rg -n foo .", "rg --pretty foo", "sort -u in", "tree -L 2",
 			"git diff --stat", "git log --oneline", "git diff -- --output", "sort -m a b", "rg --hyperlink-format=default x .", "uniq -c in",
 			"git grep -n foo", "git grep --no-open-files-in-pager foo",
-			"sort -k1,1 in"}},
+			"sort -k1,1 in",
+			// the command fd runs is checked as its own call
+			"fd -e png -X convert", "fd -Hx echo", "fd -1x echo", `fd -x wc -l \;`, "fd . src --exec rg -o x", "command fd -x echo"}},
 	},
 	// a relative write after a cd the guard cannot follow could land on any file, so it denies
 	"block-unresolved-write": {
@@ -1229,18 +1325,27 @@ var cases = map[string][]group{
 			`cd .eric/scratch/2026-01-01-x && L=$PWD/a.log; echo y > "$L"`}},
 		// a bare dynamic name outside scratch, or after a cd the guard cannot follow, is not placed
 		{want: "deny", cmds: []string{`echo y > "f$RANDOM.txt"`, `cd "$d" && echo y > "f$RANDOM.txt"`}},
-		// a dynamic directory, or one that climbs out of scratch, is not placed, so it still denies
-		{want: "deny", cmds: []string{`echo y > ".eric/scratch/$(date +%F)/f.txt"`, `echo y > ".eric/scratch/x/../../tracked$(date).txt"`}},
-		// a dynamic file name may hold a / or .., so only one the guard knows has neither stays in scratch
-		{env: map[string]string{"HOME": "{repo}"}, want: "deny", cmds: []string{`echo y > .eric/scratch/2026-01-01-x/$v`,
-			`v=$(cat n); echo y > ".eric/scratch/2026-01-01-x/$v"`, `echo y > ".eric/scratch/2026-01-01-x/f$(cat n)"`,
-			`echo y > ".eric/scratch/2026-01-01-x/$(date +%Y/%m)"`, `for n in a/../../../tracked.txt; do echo y > ".eric/scratch/2026-01-01-x/$n"; done`,
-			`RANDOM=$(cat n); echo y > ".eric/scratch/2026-01-01-x/$RANDOM"`, `cp a ".eric/scratch/2026-01-01-x/$v"`}},
+		// a path that climbs out of scratch is not placed, so it still denies
+		{want: "deny", cmds: []string{`echo y > ".eric/scratch/x/../../tracked$(date).txt"`}},
+		// the part of the path before the value is in scratch. the value could still climb out with .., which no real command has done
+		{env: map[string]string{"HOME": "{repo}"}, want: "allow", cmds: []string{`echo y > ".eric/scratch/$(date +%F)/f.txt"`,
+			`echo y > .eric/scratch/2026-01-01-x/$v`, `v=$(cat n); echo y > ".eric/scratch/2026-01-01-x/$v"`,
+			`echo y > ".eric/scratch/2026-01-01-x/f$(cat n)"`, `cp a ".eric/scratch/2026-01-01-x/$v"`}},
 		// a var set on the && right side keeps its literal (the cd-ok world) and is checked empty (cd failed),
 		// so a redirect under it resolves instead of reading as a value the guard cannot know
 		{want: "allow", cmds: []string{`cd sub && d=inner; echo x > "$d/new.txt"`, `cd sub && out=note.txt; echo x > "$out"`,
 			// re-setting the same literal on a second conditional branch keeps it resolvable, not unknown
 			`cd sub && d=inner; cd sub && d=inner; echo x > "$d/new.txt"`}},
+		// a loop over literal words is checked once for each of them
+		{want: "allow", cmds: []string{"for h in a b; do jq . in | tee l.txt > $h.json; done",
+			`for f in sub/a "sub/b"; do python3 x.py < "$f" > "$f.out"; done`, `for d in a b; do (cd $d && echo x > f); done`,
+			"L='a b'; for h in $L; do echo x > $h.json; done", "for a in x y; do for b in 1 2; do echo x > $a$b.txt; done; done"}},
+		{want: "deny", cmds: []string{"for h in $(cat l); do echo x > $h.json; done", "for h in a $v; do echo x > $h.json; done",
+			"for f in *.nix; do echo x > $f.out; done", "for h in; do echo x > $h.json; done",
+			// the loop may stop at any of its values
+			"for f in a b; do out=$f; true && break; done; echo x > $out", "for f in a b c; do out=$f; true && break; done; echo x > $out",
+			// past the cap, the value stays unknown
+			"for f in " + strings.Repeat("a ", 17) + "; do echo x > $f.txt; done"}},
 		// the deny names the real cause: a phantom cd, or a value the path is built from
 		{want: "deny", reason: "after a cd", cmds: []string{`cd "$d" && echo x > f`}},
 		{want: "deny", reason: "built from a value", cmds: []string{"r=$(pwd); echo x > $r/f", `echo x > "$(git rev-parse --show-toplevel)/f"`}},

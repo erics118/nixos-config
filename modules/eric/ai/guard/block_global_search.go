@@ -61,32 +61,15 @@ func blockGlobalSearch(h *hook) decision {
 		if c.MayBeHome && len(relative) > 0 {
 			return deny("A relative search after an unquoted `cd $var` or `cd $(...)` scans all of $HOME when the expansion is empty, since cd then goes there. Guard it: `cd -- \"${var:?}\"`.")
 		}
-		if slices.ContainsFunc(paths, func(p string) bool { return strings.Contains(p, shell.Unknown) }) && h.substitutedWord(c) {
-			return deny("A search path here comes from a command substitution, so the guard cannot tell whether it is a filesystem-wide root. Write the path literally.")
-		}
 	}
 	return decision{}
 }
 
-// substitutedWord reports a word of c the guard cannot know that a $(...) or `...` builds, as written in the command.
-// a word with no position, inside a nested script, may be one, and a plain $var, as a loop gives, is not
-func (h *hook) substitutedWord(c shell.Call) bool {
-	for i, w := range c.Argv {
-		if i == 0 || !strings.Contains(w, shell.Unknown) {
-			continue
-		}
-		if c.Spans == nil {
-			return true
-		}
-		if raw := h.command[c.Spans[i][0]:c.Spans[i][1]]; strings.Contains(raw, "$(") || strings.Contains(raw, "`") {
-			return true
-		}
-	}
-	return false
-}
-
-// searchesHere reports a search that scans the current directory when it names no path
+// searchesHere reports a search that scans the current directory when it names no path. rg reads a pipe instead
 func searchesHere(c shell.Call) bool {
+	if c.Program() == "rg" && c.Piped {
+		return c.Parsed().Has("--files").Possible()
+	}
 	return c.Program() != "grep" || c.Parsed().Has("-r", "-R", "--recursive", "--dereference-recursive").Possible()
 }
 

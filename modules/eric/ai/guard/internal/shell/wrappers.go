@@ -2,6 +2,7 @@ package shell
 
 import (
 	"cmp"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -37,7 +38,7 @@ func callsOf(c Call) []Call {
 	if xargsHides(c.Argv) {
 		out[0].Hidden = hiddenInput
 	}
-	if n := wrapperStep(c.Argv, false); n > 0 && abbrevValue(c.Argv[:n]) {
+	if n := wrapperStep(c.Argv, false); n > 0 && abbrevValue(c.Argv[:min(n, len(c.Argv))]) {
 		out[0].Hidden = hiddenOpt
 	}
 	if runnerHidden(c.Argv) {
@@ -52,21 +53,30 @@ func callsOf(c Call) []Call {
 func findCalls(c Call, acts [][2]int) []Call {
 	out := []Call{c}
 	out[0].Wrapper = true
+	fd := c.Program() == "fd"
+	if fd {
+		// the words from -x on are the command's, not fd's
+		out[0] = out[0].first(acts[0][0] - 1)
+	}
 	out[0].setShellCode()
 	for _, a := range acts {
-		inner := c.behind(a[0])
-		k := a[1] - a[0]
-		inner.Argv, inner.dyn = inner.Argv[:k], inner.dyn[:k]
-		if inner.Spans != nil {
-			inner.Spans = inner.Spans[:k]
-		}
+		inner := c.behind(a[0]).first(a[1] - a[0])
 		// -execdir and -okdir run in each match's directory
 		if d := c.Argv[a[0]-1]; d == "-execdir" || d == "-okdir" {
 			inner.moveTo("")
 		}
-		calls := callsOf(inner)
 		// find puts each match where it finds {}, so a program word that holds one runs a program the match names
-		if strings.Contains(At(inner.Argv, 0), "{}") {
+		named := strings.Contains(At(inner.Argv, 0), "{}")
+		if fd {
+			named = fdPlaceholder.MatchString(inner.Argv[0])
+			inner.Argv = fdMatch(inner.Argv)
+			inner.dyn, inner.Spans = make([]bool, len(inner.Argv)), nil
+			if d, m := value(out[0].Parsed(), "-C", "--base-directory"); m.Possible() {
+				inner.moveTo(ResolveIn(c.Dir, d))
+			}
+		}
+		calls := callsOf(inner)
+		if named {
 			calls[0].Hidden = hiddenFind
 		}
 		out = append(out, calls...)
@@ -74,7 +84,55 @@ func findCalls(c Call, acts [][2]int) []Call {
 	return out
 }
 
+// first is c cut to its first k words
+func (c Call) first(k int) Call {
+	c.Argv, c.dyn = c.Argv[:k], c.dyn[:k]
+	if c.Spans != nil {
+		c.Spans = c.Spans[:k]
+	}
+	return c
+}
+
+var fdPlaceholder = regexp.MustCompile(`\{(//?|\.|/\.)?\}`)
+
+// fdMatch stands Unknown in for the match, which fd puts in each placeholder, or after the last word when there is none
+func fdMatch(words []string) []string {
+	var out []string
+	for _, w := range words {
+		out = append(out, fdPlaceholder.ReplaceAllLiteralString(w, Unknown))
+	}
+	if slices.Equal(out, words) {
+		out = append(out, Unknown)
+	}
+	return out
+}
+
+// fdExec is where the command after fd's -x or -X starts and ends. it is 0, 0 for a form the guard does not split:
+// a command in the option's own word, as --exec=rm, or words after the command's ;, which are fd's again
+func fdExec(a []string) (start, end int) {
+	if program(At(a, 0)) != "fd" {
+		return 0, 0
+	}
+	r := ParseArgs("fd", a[1:])
+	i := slices.IndexFunc(r.Opts, func(o cli.Opt) bool { return o.Is("-x", "-X", "--exec", "--exec-batch") })
+	if i < 0 || r.Opts[i].Last == r.Opts[i].Word {
+		return 0, 0
+	}
+	start, end = r.Opts[i].Last, len(a)
+	if j := slices.Index(a[start:], ";"); j >= 0 {
+		end = start + j
+	}
+	if end == start || end < len(a)-1 {
+		return 0, 0
+	}
+	return start, end
+}
+
+// findActions is where each command that find -exec or fd -x runs starts and ends
 func findActions(a []string) [][2]int {
+	if start, end := fdExec(a); start > 0 {
+		return [][2]int{{start, end}}
+	}
 	if program(At(a, 0)) != "find" {
 		return nil
 	}

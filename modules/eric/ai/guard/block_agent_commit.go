@@ -1,23 +1,27 @@
 package main
 
 import (
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 
 	"agent-guard/internal/cli"
 	"agent-guard/internal/shell"
+	"agent-guard/internal/workspace"
 )
 
 // gate agent commits on `git config eric-agent.commit`: off (default), ask, on, or branch, which allows only commands
-// that move the checked-out branch, not main or master. commits that move only an eric-agent-scratch- branch need no
-// setting. branch mode and that exemption read HEAD first, so a call before the commit that can move HEAD there denies
+// that move the checked-out branch, not main or master. commits inNewRepo, or that move only an eric-agent-scratch-
+// branch, need no setting. both branch rules read HEAD first, so a call before the commit that can move it denies
 func blockAgentCommit(h *hook) decision {
 	if d := h.configOverride(); d.kind != allow {
 		return d
 	}
 	deleted := h.deletedBranches()
-	repos, moved, d := h.gateRepos(func(r cli.Result, s string) bool { return commits(r, s) || recreates(r, deleted) })
+	repos, moved, d := h.gateRepos(func(c shell.Call, r cli.Result, s string) bool {
+		return (commits(r, s) || recreates(r, deleted)) && !h.inNewRepo(c)
+	})
 	if d.kind != allow {
 		return d
 	}
@@ -45,6 +49,49 @@ func blockAgentCommit(h *hook) decision {
 	return gate("commit", repos, branchMode,
 		"Agent commits are off in this repo. Tell the user the work is ready so they commit it.",
 		"Agent commits need approval in this repo. Approve this commit, or deny it and commit yourself.")
+}
+
+// inNewRepo reports a call that can only run in a repo the command makes in an eric-agent-scratch- folder. were the
+// init, clone, or cd before it to fail, a commit would land in the repo around it, so && must join them.
+// git -C needs no &&, since it runs nothing in a folder that is not there
+func (h *hook) inNewRepo(c shell.Call) bool {
+	return !c.GitElsewhere() && slices.ContainsFunc(h.calls, func(m shell.Call) bool {
+		p := newScratchRepo(m)
+		if p == "" || !workspace.Under(c.Repo(), p) {
+			return false
+		}
+		if c.NamesRepo() {
+			return c.After(m) || !h.makesFolder(p)
+		}
+		return c.After(m) && c.SureDir()
+	})
+}
+
+// newScratchRepo is the new folder in an eric-agent-scratch- folder that a git init or clone makes, or "".
+// a new folder made any other way belongs to the repo around it, or is a worktree of a real one
+func newScratchRepo(c shell.Call) string {
+	r, _ := c.Git()
+	var dir string
+	switch {
+	case r.Is("git", "init") == cli.Yes:
+		dir = shell.At(r.Operands, 0)
+	case r.Is("git", "clone") == cli.Yes && len(r.Operands) > 1:
+		dir = r.Operands[1]
+	default:
+		return ""
+	}
+	p := shell.ResolveIn(c.Repo(), dir)
+	if !strings.Contains(p, "/.eric/scratch/"+agentScratch) || workspace.Exists(p) {
+		return ""
+	}
+	return p
+}
+
+// makesFolder reports a command that makes folder p some other way, with mkdir or new-scratch.sh
+func (h *hook) makesFolder(p string) bool {
+	return filepath.Base(p) == shell.ScratchMark || slices.ContainsFunc(h.written(), func(w write) bool {
+		return w.Creates && slices.ContainsFunc(w.paths, func(made string) bool { return workspace.Under(made, p) })
+	})
 }
 
 // a refspec whose destination, after the colon, is a local branch: refs/heads/<name>, heads/<name>, or a bare name

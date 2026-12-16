@@ -330,6 +330,9 @@ var (
 	mutation     = regexp.MustCompile(`(?i)mutation`)
 )
 
+// renderEndpoints take a POST but only return rendered html
+var renderEndpoints = []string{"markdown", "/markdown", "markdown/raw", "/markdown/raw"}
+
 // apiWrites reports a gh api call that may write: a method other than GET or HEAD, fields without a method,
 // which gh sends as a POST, or an option the spec does not list. graphql always posts, so it reads only with
 // one literal query with no mutation. a $ is a write too, since a shell expansion and a graphql variable look the same
@@ -352,11 +355,12 @@ func apiWrites(r cli.Result) bool {
 			}
 		}
 	}
-	if slices.ContainsFunc(methods, func(m string) bool { return m != "GET" && m != "HEAD" }) {
+	renders := len(r.Operands) == 1 && slices.Contains(renderEndpoints, r.Operands[0])
+	if slices.ContainsFunc(methods, func(m string) bool { return m != "GET" && m != "HEAD" && !(renders && m == "POST") }) {
 		return true
 	}
 	fields := r.Has("-f", "--raw-field", "-F", "--field", "--input").Possible()
-	if len(methods) > 0 || !fields {
+	if renders || len(methods) > 0 || !fields {
 		return false
 	}
 	if len(r.Operands) == 0 || r.Operands[0] != "graphql" || len(queries) == 0 || r.Has("--input").Possible() {

@@ -73,6 +73,20 @@ func Settings(r cli.Result) []GitSetting {
 	return out
 }
 
+// After reports that c runs only when m succeeded, since && joins them
+func (c Call) After(m Call) bool { return slices.Contains(c.after, m.id) }
+
+// SureDir reports that no cd before c can have failed and left it running somewhere else
+func (c Call) SureDir() bool { return c.movedBy == 0 || slices.Contains(c.after, c.movedBy) }
+
+// NamesRepo reports a git -C whose folder is the one Repo gives, even when a cd before it failed
+func (c Call) NamesRepo() bool {
+	r, _ := c.Git()
+	return slices.ContainsFunc(gitGlobals(r), func(o cli.Opt) bool {
+		return o.Is("-C") && len(o.Values) > 0 && (c.SureDir() || ResolveIn("", o.Values[0]) != "")
+	})
+}
+
 func (c Call) Repo() string {
 	d := c.Dir
 	r, _ := c.Git()

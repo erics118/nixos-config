@@ -20,6 +20,10 @@ func parse(src string) (*syntax.File, error) {
 // a word holding it cannot be placed, so a check that reads words compares against it
 const Unknown = "$(...)"
 
+// unknownNumber is how a word shows $((...)), a number the walk does not compute. the 0 keeps it valid shell code in
+// a nested script, and a path holding it is as unknown as one holding Unknown
+const unknownNumber = "$((0))"
+
 // Call is one simple command. a command behind a wrapper like env or sudo yields a second Call without the wrapper
 type Call struct {
 	Argv []string
@@ -45,6 +49,10 @@ type Call struct {
 	Spans [][2]int
 	// git is the call resolved against the git spec, which Parse stores once aliases are expanded
 	git *cli.Result
+	// id numbers the call in its walk, and after is the ids of the calls that must succeed before it runs.
+	// a call from an alias, which has a walk of its own, has neither
+	id    int
+	after []int
 	// FromAlias marks a call in a git alias's shell code, which Parse lists after the whole command,
 	// though it runs where the alias does
 	FromAlias bool
@@ -57,9 +65,14 @@ type Loc struct {
 	Maybe []string
 	// Moved marks a Dir that a cd, env -C, or sudo -D in the command changed
 	Moved bool
+	// movedBy is the id of the last cd, or 0 before any
+	movedBy int
 	// MayBeHome marks a cd to a bare $var or $(...), which goes to $HOME when it expands to nothing
 	MayBeHome bool
 }
+
+// unsureMove is movedBy after a branch that may have moved, and the id of no call
+const unsureMove = -1
 
 func (l Loc) Dirs() []string {
 	if l.Dir != "" {
@@ -90,10 +103,16 @@ const (
 	hiddenText   = "This awk or sed program runs a command, writes to a file it names by an expression, or comes from an option the guard cannot read, such as a prefix of --expression, so the guard cannot see what it does. Write the output with a shell redirect, and spell options out in full."
 	hiddenOpt    = "An option here gives a command, a script, or a directory in a form the guard cannot read, such as a prefix of its long name, so it cannot check it. Spell the option out in full."
 	hiddenShadow = "This command runs a name the command redefined through zsh's functions or aliases arrays or the alias builtin, whose code the guard cannot see. Run the commands directly."
-	hiddenFind   = "find -exec or -ok here runs a program named by the match ({}), which the guard cannot see. Name the program literally and pass {} as its argument."
+	hiddenFind   = "find -exec or -ok, or fd -x, here runs a program named by the match ({}), which the guard cannot see. Name the program literally and pass {} as its argument."
 	hiddenAlias  = "The guard cannot read this git alias, since it runs in a repo the guard cannot tell, its text is more than one plain command, or it names a long chain of aliases. Run the git command it stands for."
 	hiddenRunner = "This runner has a global option the guard does not know, so it cannot tell which command the runner runs. Put the options after run or exec, or drop them."
 )
+
+// OnlyUnclear reports a Hidden reason that means the guard could not read part of a command. the others mean the command
+// is built to run code no one can see, such as a script piped into a shell
+func OnlyUnclear(hidden string) bool {
+	return slices.Contains([]string{hiddenName, hiddenInput, hiddenProg, hiddenText, hiddenOpt, hiddenFind, hiddenRunner}, hidden)
+}
 
 type Redir struct {
 	Op   syntax.RedirOperator
@@ -132,7 +151,7 @@ func Parse(src, cwd string) ([]Call, error) {
 			return nil, err
 		}
 		for j := range more {
-			more[j].FromAlias = true
+			more[j].FromAlias, more[j].id, more[j].after = true, 0, nil
 		}
 		calls = append(calls, more...)
 	}

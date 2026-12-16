@@ -48,10 +48,13 @@ func gitDryRun(r cli.Result) cli.Match {
 const agentScratch = "eric-agent-scratch-"
 
 // gate reads eric-agent.<key> in each repo: on allows, ask asks for approval, and branch, when given, decides the
-// branch setting. any other setting, unset or off included, denies with off
+// branch setting. any other setting, unset or off included, denies with off, and so does a folder with none to read yet
 func gate(key string, repos map[string][]cli.Result, branch func(dir string, cmds []cli.Result) decision, off, approve string) decision {
 	asks := false
 	for _, dir := range slices.Sorted(maps.Keys(repos)) {
+		if !workspace.Exists(dir) {
+			return deny("A git commit or push here runs in " + dir + ", which does not exist yet, so the guard cannot read that repo's setting. Create the folder in its own step first.")
+		}
 		switch mode := workspace.GitOut(dir, "config", "--get", "eric-agent."+key); {
 		case mode == "on":
 		case mode == "ask":
@@ -75,7 +78,7 @@ const headMovedMsg = "A command before this commit or push can move HEAD in the 
 // gateRepos maps each repo where a git command match reports runs to those commands, and denies a repo it cannot tell.
 // moved marks each repo where a call before one of those commands can move HEAD, which the gates read before the
 // command runs. help is never gated, and a subcommand the spec does not know (subtree when not installed) always is
-func (h *hook) gateRepos(match func(r cli.Result, sub string) bool) (repos map[string][]cli.Result, moved map[string]bool, d decision) {
+func (h *hook) gateRepos(match func(c shell.Call, r cli.Result, sub string) bool) (repos map[string][]cli.Result, moved map[string]bool, d decision) {
 	repos, moved = map[string][]cli.Result{}, map[string]bool{}
 	// a git alias's shell code is listed last but runs where the alias does, so its movers count as earlier
 	var movers []string
@@ -89,7 +92,7 @@ func (h *hook) gateRepos(match func(r cli.Result, sub string) bool) (repos map[s
 		if !ok || r.Help() {
 			continue
 		}
-		if sub := shell.GitSub(r); (len(sub) == 0 && r.Resolved) || (len(sub) > 0 && !match(r, sub[0])) {
+		if sub := shell.GitSub(r); (len(sub) == 0 && r.Resolved) || (len(sub) > 0 && !match(c, r, sub[0])) {
 			if movesHead(r) {
 				movers = append(movers, moverRepo(c))
 			}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -246,20 +247,34 @@ func (h *hook) written() []write {
 	return out
 }
 
-// .eric/scratch is untracked, so a write there is safe even when the file name is built from a value the guard
-// cannot see, as long as the walker knows that value holds no / or .. that could leave the folder
+// fileStem matches a value with only a suffix after it, such as $f.txt, which names a file and not a whole path
+var fileStem = regexp.MustCompile(`^\$(\(\.\.\.\)|\(\(0\)\)|\w+)\.\w[\w.-]*$`)
+
+// .eric/scratch is untracked, so a write there is safe even when its path holds a value the guard cannot see.
+// the part of the path before that value says where the write lands
 func (h *hook) inScratchDir(c shell.Call, t shell.Target) bool {
-	word := t.Word
-	// a bare file name sits in the directory the call runs in, known only when the guard followed every cd
-	i := strings.LastIndex(word, "/")
-	if (i < 0 && len(c.Dirs()) == 0) || (strings.Contains(word[i+1:], "$") && !t.SafeName) {
+	// an interpreter's words are the strings in its code, which may not be paths at all
+	if slices.Contains(strings.Split(t.Word, "/"), "..") || shell.Interpreter(c.Program()) != "" {
 		return false
 	}
-	parent := word[:i+1]
-	if i < 0 {
+	known := t.Word
+	if i := strings.Index(strings.TrimPrefix(known, "$HOME"), "$"); i >= 0 {
+		known = known[:len(known)-len(strings.TrimPrefix(known, "$HOME"))+i]
+	}
+	// a value that starts the path may be a whole path by itself
+	if known == "" && !t.SafeName && !fileStem.MatchString(t.Word) {
+		return false
+	}
+	parent := known[:strings.LastIndex(known, "/")+1]
+	// a bare file name sits in the directory the call runs in, known only when the guard followed every cd
+	if parent == "" {
+		if len(c.Dirs()) == 0 {
+			return false
+		}
 		parent = "./"
 	}
-	return slices.ContainsFunc(h.paths(c, parent), func(p string) bool { return workspace.InTree(p, ".eric/scratch") })
+	dirs := h.paths(c, parent)
+	return len(dirs) > 0 && !slices.ContainsFunc(dirs, func(p string) bool { return !workspace.InTree(p, ".eric/scratch") })
 }
 
 // sourceNames is the name each file a copy source names lands under

@@ -22,6 +22,9 @@ const maxDepth = 16
 // loops walk their bodies twice, so the walk denies past this many statements instead of growing exponentially
 const maxSteps = 10000
 
+// a loop over at most this many literal words is walked once for each. past it, the loop variable is unknown
+const maxLoopValues = 16
+
 type shellVar struct {
 	value string
 	known bool
@@ -39,6 +42,8 @@ type state struct {
 	Loc
 	piped bool
 	pipe  int
+	// after is the ids of the calls && joins to this point, which all succeeded to reach it
+	after []int
 	// prev is the directory before the last cd, for cd -
 	prev  string
 	stack []string
@@ -62,6 +67,7 @@ func newState(dir string) *state {
 func (s *state) clone() *state {
 	c := *s
 	c.Loc = s.Loc.clone()
+	c.after = slices.Clone(s.after)
 	c.stack = slices.Clone(s.stack)
 	c.cdpath = slices.Clone(s.cdpath)
 	c.vars = maps.Clone(s.vars)
@@ -100,6 +106,9 @@ func (s *state) merge(branch *state) {
 		s.Moved = s.Moved || branch.Moved
 		s.MayBeHome = s.MayBeHome || branch.MayBeHome
 	}
+	if branch.movedBy != s.movedBy {
+		s.movedBy = unsureMove
+	}
 	if branch.prev != s.prev {
 		s.prev = ""
 	}
@@ -108,7 +117,8 @@ func (s *state) merge(branch *state) {
 	}
 	s.cdpath = slices.Compact(slices.Sorted(slices.Values(slices.Concat(s.cdpath, branch.cdpath))))
 	for k, v := range branch.vars {
-		if s.vars[k] == v {
+		// a var only the branch set, even to an unknown value, no longer reads from the guard's environment
+		if old, set := s.vars[k]; set && old == v {
 			continue
 		}
 		// a branch set this to a known literal where the base had no known value, or the same literal it was
@@ -222,6 +232,7 @@ func (s *state) apply(c Call) {
 	name := At(c.Argv, 0)
 	switch name {
 	case "cd", "chdir", "pushd":
+		s.movedBy = c.id
 		i := 0
 		for i < len(args) && cdFlags.MatchString(args[i]) {
 			i++
@@ -247,6 +258,7 @@ func (s *state) apply(c Call) {
 			s.stack = append(s.stack, top)
 		}
 	case "popd":
+		s.movedBy = c.id
 		if n := len(s.stack); n > 0 && !s.stackLost {
 			s.setDir(s.stack[n-1])
 			s.stack = s.stack[:n-1]
@@ -327,6 +339,10 @@ type walker struct {
 	missed int
 	steps  int
 	pipes  int
+	// ids counts the calls walked, whose number each call keeps as its id
+	ids int
+	// repeats is how many loop values the statement being walked is walked for
+	repeats int
 	// spans marks a walk of the agent's own command, whose top-level calls keep their words' positions
 	spans bool
 }
@@ -455,14 +471,21 @@ func (w *walker) binary(c *syntax.BinaryCmd, st *state, depth int) error {
 	case syntax.AndStmt:
 		// the first part always runs. each later part runs only when the ones before it succeed,
 		// so it sees their cds, but after the chain they may not hold
-		parts := andChain(c)
-		if err := w.stmt(parts[0], st, depth); err != nil {
-			return err
+		in := st
+		for i, p := range andChain(c) {
+			id := w.ids + 1
+			if err := w.stmt(p, in, depth); err != nil {
+				return err
+			}
+			if i == 0 {
+				in = st.clone()
+			}
+			if _, ok := p.Cmd.(*syntax.CallExpr); ok && !p.Negated {
+				in.after = append(in.after, id)
+			}
 		}
-		rest := st.clone()
-		err := w.stmts(parts[1:], rest, depth)
-		st.merge(rest)
-		return err
+		st.merge(in)
+		return nil
 	case syntax.OrStmt:
 		if err := w.stmt(c.X, st, depth); err != nil {
 			return err
@@ -598,6 +621,8 @@ func (w *walker) call(ce *syntax.CallExpr, rs []*syntax.Redirect, st *state, dep
 	w.visited[ce] = true
 	top := w.spans && depth == 0
 	c := st.newCall(rs, top)
+	w.ids++
+	c.id, c.after = w.ids, slices.Clone(st.after)
 	c.Env = st.env(ce.Assigns)
 	for _, a := range ce.Args {
 		words := st.fields(a)
@@ -711,18 +736,59 @@ func (w *walker) caseClause(c *syntax.CaseClause, st *state, depth int) error {
 	return nil
 }
 
+// loopValues is each value a for loop gives its variable, or nil when the walk cannot know them all
+func (s *state) loopValues(items []*syntax.Word) []string {
+	var out []string
+	for _, item := range items {
+		if v, known := s.literal(item); !known || globChars.MatchString(v) || (s.ifs && unquotedExpansion(item)) {
+			return nil
+		}
+		out = append(out, s.fields(item)...)
+	}
+	return out
+}
+
 func (w *walker) forClause(c *syntax.ForClause, st *state, depth int) error {
 	var name string
 	plain := false
+	var values []string
 	if it, ok := c.Loop.(*syntax.WordIter); ok {
 		name = it.Name.Value
-		plain = len(it.Items) > 0 && !c.Select && !slices.ContainsFunc(it.Items, func(item *syntax.Word) bool {
-			v, known := st.literal(item)
-			return !known || v == "" || v == "." || v == ".." || strings.Contains(v, "/") || globChars.MatchString(v)
+		if !c.Select {
+			values = st.loopValues(it.Items)
+		}
+		plain = len(values) > 0 && !slices.ContainsFunc(values, func(v string) bool {
+			return v == "" || v == "." || v == ".." || strings.Contains(v, "/")
 		})
 	}
 	if err := w.inner(c.Loop, st, depth); err != nil {
 		return err
+	}
+	// nested loops multiply, so the cap holds for all of them together
+	if n := max(w.repeats, 1) * len(values); n > 0 && n <= maxLoopValues {
+		defer func(before int) { w.repeats = before }(w.repeats)
+		w.repeats = n
+		return w.loop(c, st, depth, func(in *state) error {
+			var before map[string]shellVar
+			var changed []string
+			for _, v := range values {
+				pass := in.clone()
+				pass.vars[name] = shellVar{value: v, known: true, exported: in.vars[name].exported}
+				if err := w.stmts(c.Do, pass, depth); err != nil {
+					return err
+				}
+				for k, now := range pass.vars {
+					if before != nil && before[k] != now {
+						changed = append(changed, k)
+					}
+				}
+				before = pass.vars
+				// a break may end the loop after any value, so what differs between them is unknown
+				in.merge(pass)
+				in.forget(changed...)
+			}
+			return nil
+		})
 	}
 	return w.loop(c, st, depth, func(in *state) error {
 		if name != "" {
@@ -851,13 +917,18 @@ func (s *state) value(p *syntax.ParamExp) (string, bool) {
 	}
 	// a maybeEmpty var reads as unknown everywhere this renders: command names and cd targets then stay
 	// opaque. only a redirect target resolves it, through maybeWord, which also checks the empty value
-	if v.maybeEmpty {
+	// a fresh scratch folder keeps its path, since an empty one only makes a write fail
+	if v.maybeEmpty && filepath.Base(v.value) != ScratchMark {
 		return "", false
 	}
 	return v.value, v.known
 }
 
-var escaped = regexp.MustCompile(`\\(.)`)
+var (
+	escaped = regexp.MustCompile(`\\(.)`)
+	// the only characters a backslash escapes inside double quotes
+	quotedEscape = regexp.MustCompile("\\\\([$`\"\\\\])")
+)
 
 // an unknown parameter reads as $name and any other expansion as $(...)
 func (s *state) word(w *syntax.Word) string {
@@ -940,6 +1011,7 @@ func (s *state) safeName(w *syntax.Word) bool {
 			if !known && !s.slashFreeSubst(p) {
 				return false
 			}
+		case *syntax.ArithmExp:
 		default:
 			return false
 		}
@@ -985,9 +1057,23 @@ func (s *state) slashFreeSubst(cs *syntax.CmdSubst) bool {
 	return (argv[0] == "date" && slashFreeDate.MatchString(argv[1])) || (argv[0] == "id" && (argv[1] == "-u" || argv[1] == "-g"))
 }
 
-// scratchMark names the folder the guard stands in for a fresh scratch directory. the exact name does not
-// matter: it only has to resolve to an untracked path, so the write under it clears the checks
-const scratchMark = "agent-guard-fresh"
+// ScratchMark names the folder the guard stands in for a fresh scratch directory. it has to resolve to an untracked
+// path, so the write under it clears the checks, and to start as every scratch folder does
+const ScratchMark = "eric-agent-scratch-fresh"
+
+// printsLastLine reports a tail that prints only the last line it reads, such as tail -1
+func (s *state) printsLastLine(st *syntax.Stmt) bool {
+	ce, ok := st.Cmd.(*syntax.CallExpr)
+	// a redirect would take the line instead
+	if !ok || len(ce.Assigns) > 0 || len(st.Redirs) > 0 {
+		return false
+	}
+	var words []string
+	for _, a := range ce.Args {
+		words = append(words, s.word(a))
+	}
+	return slices.Contains([]string{"tail -1", "tail -n1", "tail -n 1"}, strings.Join(words, " "))
+}
 
 // scratchSubst is the fresh directory a command substitution makes, when it runs ~/.agents/bin/new-scratch.sh with a
 // plain topic. such a directory is new and untracked, so a write under it is safe. the guard stands a concrete path in
@@ -996,7 +1082,12 @@ func (s *state) scratchSubst(cs *syntax.CmdSubst) (string, bool) {
 	if len(cs.Stmts) != 1 || cs.Stmts[0].Cmd == nil {
 		return "", false
 	}
-	ce, ok := cs.Stmts[0].Cmd.(*syntax.CallExpr)
+	cmd := cs.Stmts[0].Cmd
+	// the folder is the script's last line, so a tail -1 still prints it
+	if pipe, ok := cmd.(*syntax.BinaryCmd); ok && (pipe.Op == syntax.Pipe || pipe.Op == syntax.PipeAll) && s.printsLastLine(pipe.Y) {
+		cmd = pipe.X.Cmd
+	}
+	ce, ok := cmd.(*syntax.CallExpr)
 	if !ok || len(ce.Args) != 2 || len(ce.Assigns) > 0 || !canonicalScratch(s.Dir, s.word(ce.Args[0])) {
 		return "", false
 	}
@@ -1010,7 +1101,7 @@ func (s *state) scratchSubst(cs *syntax.CmdSubst) (string, bool) {
 			root = top
 		}
 	}
-	return filepath.Join(root, ".eric/scratch", scratchMark), true
+	return filepath.Join(root, ".eric/scratch", ScratchMark), true
 }
 
 // canonicalScratch reports a program word that runs $HOME/.agents/bin/new-scratch.sh: that path, or a name PATH finds it by
@@ -1043,7 +1134,11 @@ func (s *state) part(p syntax.WordPart) string {
 	case *syntax.DblQuoted:
 		var b strings.Builder
 		for _, q := range p.Parts {
-			b.WriteString(s.part(q))
+			if lit, ok := q.(*syntax.Lit); ok {
+				b.WriteString(quotedEscape.ReplaceAllString(lit.Value, "$1"))
+			} else {
+				b.WriteString(s.part(q))
+			}
 		}
 		return b.String()
 	case *syntax.ParamExp:
@@ -1062,6 +1157,13 @@ func (s *state) part(p syntax.WordPart) string {
 	case *syntax.CmdSubst:
 		if d, ok := s.scratchSubst(p); ok {
 			return d
+		}
+	case *syntax.ArithmExp:
+		return unknownNumber
+	case *syntax.ProcSubst:
+		// >(...) names a pipe into the command, which is walked on its own
+		if p.Op == syntax.CmdOut {
+			return "/dev/fd/63"
 		}
 	}
 	return Unknown

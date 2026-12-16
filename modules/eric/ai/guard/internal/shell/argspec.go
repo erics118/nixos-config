@@ -76,9 +76,9 @@ var valueOpts = map[string][]cli.Option{
 		"--before-context --max-columns --threads --sort --sortr --pre --pre-glob --hostname-bin --hyperlink-format --colors --color " +
 		"--encoding --engine --path-separator --replace --max-depth --max-filesize --ignore-file --type-add --type-clear " +
 		"--field-match-separator --field-context-separator --context-separator"),
-	"fd": values("-t -e -E -d -x -X -S -c -j --type --extension --exclude --max-depth --min-depth --exact-depth --changed-within " +
+	"fd": values("-t -e -E -d -x -X -S -c -j -C --type --extension --exclude --max-depth --min-depth --exact-depth --changed-within " +
 		"--changed-before --owner --size --color --format --max-results --threads --batch-size --and --ignore-file --path-separator " +
-		"--search-path --base-directory"),
+		"--search-path --base-directory --exec --exec-batch"),
 	"find":     values("-D -f -O"),
 	"just":     values("-f -d --justfile --working-directory"),
 	"defaults": values("-host"),

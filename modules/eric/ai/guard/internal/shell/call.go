@@ -1,9 +1,11 @@
 package shell
 
 import (
+	"fmt"
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
@@ -143,7 +145,7 @@ func (c Call) Targets() []Target {
 	case t == "awk" || t == "sed":
 		add(false, programWrites(c).files...)
 	case Interpreter(t) != "":
-		add(false, scriptWrites(c.ScriptText())...)
+		add(false, scriptWrites(c.openedArgs(c.ScriptText()))...)
 	}
 	if r, ok := c.Git(); ok && r.Is("git", "worktree", "add") == cli.Yes {
 		add(true, At(r.Operands, 0))
@@ -171,6 +173,29 @@ func (c Call) ScriptText() string {
 		parts = append(parts, s)
 	}
 	return strings.Join(parts, "\n")
+}
+
+// openedArgs puts each known word a python script is given in place of the sys.argv[n] it opens, and a value no path
+// check can place for the match fd gives it
+func (c Call) openedArgs(text string) string {
+	fromFd := slices.ContainsFunc(c.prefix, func(w string) bool { return program(w) == "fd" })
+	lead := LeadingArgs(Interpreter(c.Program()), c.Args())
+	args := lead.Operands
+	if lead.Has("-c") == cli.Yes {
+		args = slices.Concat([]string{"-c"}, args)
+	}
+	for i, w := range args {
+		// Unknown holds a ), which would end the open( early
+		if fromFd && w == Unknown {
+			w = "$match"
+		} else if strings.Contains(w, "$") {
+			continue
+		}
+		for _, end := range []string{")", ","} {
+			text = strings.ReplaceAll(text, fmt.Sprintf("open(sys.argv[%d]%s", i, end), "open("+strconv.Quote(w)+end)
+		}
+	}
+	return text
 }
 
 func WritesFiles(c Call) bool { return LineMatch(scriptWrite, c.ScriptText()) }
@@ -361,6 +386,7 @@ type programWrite struct {
 
 func programWrites(c Call) programWrite {
 	text, known := c.awkSedText()
+	text = strings.ReplaceAll(text, unknownNumber, "1")
 	w := programWrite{runs: !known}
 	switch c.Program() {
 	case "awk":
@@ -373,7 +399,7 @@ func programWrites(c Call) programWrite {
 		}
 		text = maskAwkStrings(text)
 		w.runs = w.runs || awkRuns.MatchString(text)
-		for _, m := range awkOutput.FindAllStringSubmatch(text, -1) {
+		for _, m := range awkOutput.FindAllStringSubmatch(maskAwkParens(text), -1) {
 			if strings.HasPrefix(m[1], "|") || !strings.HasPrefix(m[2], `"`) {
 				w.runs = true
 			} else {
@@ -409,19 +435,38 @@ func maskAwkStrings(text string) string {
 	return string(b)
 }
 
+// innermost parentheses closed within one statement, so a stray ( hides no later redirect
+var awkParens = regexp.MustCompile(`\([^()\n;{}]*\)`)
+
+// maskAwkParens blanks each > inside parentheses, which compares, from the innermost pair out.
+// a comma ends the word print, and still shows a file named by an expression in parentheses as one.
+// each level is a pass over the text, and a > nested past the last one still reads as a redirect
+func maskAwkParens(text string) string {
+	blank := strings.NewReplacer("(", ",", ")", ",", ">", ",")
+	for range 16 {
+		text = awkParens.ReplaceAllStringFunc(text, blank.Replace)
+	}
+	return text
+}
+
 var (
 	// a write call in python, node, ruby, or perl
 	scriptWrite = regexp.MustCompile(`write_text|write_bytes|writeFileSync|appendFileSync|writeFile\b|createWriteStream|` +
 		`File\.(write|open|new)|IO\.write|open\([^)]*['"][wa]\+?['"]|open\s*\(?[^,]*,\s*['"]\s*\+?>`)
-	pathWrite    = regexp.MustCompile(`Path\(\s*['"]([^'"]+)['"]\s*\)\.write_(?:text|bytes)`)
-	openWrite    = regexp.MustCompile(`open\(\s*['"]([^'"]+)['"]\s*,\s*['"][wa]`)
-	nodeWrite    = regexp.MustCompile(`(?:writeFileSync|appendFileSync)\(\s*['"]([^'"]+)['"]`)
+	pathWrite = regexp.MustCompile(`Path\(\s*['"]([^'"]+)['"]\s*\)\.write_(?:text|bytes)`)
+	openWrite = regexp.MustCompile(`open\(\s*['"]([^'"]+)['"]\s*,\s*['"][wa]`)
+	nodeWrite = regexp.MustCompile(`(?:writeFileSync|appendFileSync)\(\s*['"]([^'"]+)['"]`)
+	// a python read of a path named in place, which no write can reach unless the script names the path again
+	pathRead = regexp.MustCompile(`\bopen\(\s*(?:os\.path\.expanduser\(\s*['"][^'"]+['"]\s*\)|['"][^'"]+['"])\s*` +
+		`(?:,\s*(?:(?:mode\s*=\s*)?['"]r[bt]?['"]|(?:encoding|errors|newline|buffering)\s*=\s*(?:['"][^'"]*['"]|\w+))\s*)*\)|` +
+		`\bPath\(\s*['"][^'"]+['"]\s*\)\.read_(?:text|bytes)`)
 	singleQuoted = regexp.MustCompile(`'([^'\s]+)'`)
 	doubleQuoted = regexp.MustCompile(`"([^"\s]+)"`)
 )
 
 // scriptWrites is the paths an interpreter script writes: the literal path each write names. when a write
-// targets a variable instead, every quoted path the script names counts, so a write the guard cannot place still checks
+// targets a variable instead, every quoted path the script names counts, except in a pathRead, so a write the guard
+// cannot place still checks
 func scriptWrites(text string) []string {
 	if !LineMatch(scriptWrite, text) {
 		return nil
@@ -432,6 +477,7 @@ func scriptWrites(text string) []string {
 	}
 	paths := literal
 	if len(literal) == 0 || len(literal) < len(scriptWrite.FindAllString(text, -1)) {
+		text = pathRead.ReplaceAllString(text, "")
 		paths = append(lineSubmatches(singleQuoted, text), lineSubmatches(doubleQuoted, text)...)
 	}
 	// perl opens with the mode in front of the path, as ">file"

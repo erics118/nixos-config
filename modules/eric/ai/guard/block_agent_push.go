@@ -18,7 +18,7 @@ func blockAgentPush(h *hook) decision {
 	if d := h.configOverride(); d.kind != allow {
 		return d
 	}
-	repos, moved, d := h.gateRepos(func(r cli.Result, s string) bool {
+	repos, moved, d := h.gateRepos(func(_ shell.Call, r cli.Result, s string) bool {
 		pushes := s == "push" || s == "send-pack" || ((s == "subtree" || s == "lfs") && slices.Contains(r.Operands, "push"))
 		return pushes && !(s == "push" && gitDryRun(r) == cli.Yes)
 	})
