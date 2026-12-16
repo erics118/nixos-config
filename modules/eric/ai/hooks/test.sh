@@ -213,6 +213,21 @@ XDG_STATE_HOME=$mode_state "$hooks/agent-mode.sh" <<<'{"session_id":"s1"}' |
 printf 'ok agent-mode-autonomous\n'
 XDG_STATE_HOME=$mode_state expect_quiet agent-mode-per-session agent-mode.sh '{"session_id":"s2"}'
 
+# git config eric-agent.autonomous on makes every session in that repo autonomous, unless the session says off
+git init -q "$repo/auto"
+git -C "$repo/auto" config eric-agent.autonomous on
+auto_in() { printf '{"session_id":"%s","cwd":"%s"}' "$1" "$2"; }
+XDG_STATE_HOME=$mode_state "$hooks/agent-mode.sh" <<<"$(auto_in s2 "$repo/auto")" |
+  jq -e '.hookSpecificOutput.additionalContext | startswith("Mode: autonomous")' >/dev/null || {
+    printf 'FAIL agent-mode ignored the repo setting\n'
+    exit 1
+  }
+printf 'ok agent-mode-repo\n'
+echo manual >"$mode_state/agent-mode/s3"
+XDG_STATE_HOME=$mode_state expect_quiet agent-mode-repo-session-off agent-mode.sh "$(auto_in s3 "$repo/auto")"
+git init -q "$repo/plain"
+XDG_STATE_HOME=$mode_state expect_quiet agent-mode-other-repo agent-mode.sh "$(auto_in s2 "$repo/plain")"
+
 # prompt-timeout.sh denies every approval prompt after the wait, and leaves claude's question box to its own timer
 tested+=(prompt-timeout.sh)
 prompt_in() { jq -nc --arg t "$1" '{hook_event_name:"PermissionRequest",tool_name:$t,tool_input:{}}'; }

@@ -94,11 +94,10 @@ _statusline_git() {
 }
 _statusline_git
 
-# the session's mode file, written by ai/bin/agent-mode.sh
+# the session's mode, from ai/bin/agent-mode.sh
 _pseg_mode() {
   [[ -n $_sl[session] ]] || return 1
-  local f=${XDG_STATE_HOME:-$HOME/.local/state}/agent-mode/$_sl[session]
-  [[ -r $f && $(<$f) == autonomous ]] || return 1
+  [[ $(CLAUDE_CODE_SESSION_ID=$_sl[session] ~/.agents/bin/agent-mode.sh 2>/dev/null) == autonomous ]] || return 1
   REPLY=AUTO
 }
 

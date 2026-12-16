@@ -2,6 +2,7 @@ package main
 
 import (
 	"slices"
+	"strings"
 
 	"agent-guard/internal/cli"
 	"agent-guard/internal/ghpolicy"
@@ -9,17 +10,54 @@ import (
 	"agent-guard/internal/workspace"
 )
 
-// prompt before git commands that rewrite history or discard uncommitted work.
+// prompt before git commands that rewrite history or discard uncommitted work, except in a repo the user made autonomous.
 // asks rather than denies, so anything genuinely wanted is one confirmation away
 func askDangerousGit(h *hook) decision {
 	for _, c := range h.calls {
 		forcedCheckout := c.Program() == "gh" && ghpolicy.DiscardsWork(ghpolicy.Resolve(c.Argv))
 		isPath := func(w string) bool { return slices.ContainsFunc(h.paths(c, w), workspace.Exists) }
-		if r, ok := c.Git(); forcedCheckout || (ok && dangerousGit(r, isPath)) {
+		r, ok := c.Git()
+		if !forcedCheckout && !(ok && dangerousGit(r, isPath)) {
+			continue
+		}
+		// "" when the guard cannot tell the repo, which neither exception covers
+		repo := c.Repo()
+		if c.GitElsewhere() || h.configOverride().kind != allow {
+			repo = ""
+		}
+		if !autonomousRepo(repo) && !(ok && scratchCleanup(r, repo)) {
 			return ask("This git command rewrites history or discards uncommitted work. Approve it, or run it yourself.")
 		}
 	}
 	return decision{}
+}
+
+// autonomousRepo reports a repo with git config eric-agent.autonomous on, which only the user sets
+func autonomousRepo(repo string) bool {
+	return repo != "" && workspace.GitOut(repo, "config", "--get", "eric-agent.autonomous") == "on"
+}
+
+// scratchCleanup reports deleting only scratch branches, or dropping one stash made on a scratch branch.
+// throwaway work is deleted when its task ends, so this never asks
+func scratchCleanup(r cli.Result, repo string) bool {
+	sub := shell.GitSub(r)
+	switch {
+	case shell.At(sub, 0) == "branch":
+		return len(r.Operands) > 0 && !slices.ContainsFunc(r.Operands, func(b string) bool { return !strings.HasPrefix(b, agentScratch) })
+	case shell.At(sub, 0) == "stash" && shell.At(sub, 1) == "drop" && len(r.Operands) <= 1 && repo != "":
+		ref := shell.At(r.Operands, 0)
+		if ref == "" {
+			ref = "stash@{0}"
+		} else if !strings.HasPrefix(ref, "stash@{") {
+			ref = "stash@{" + ref + "}"
+		}
+		for _, line := range strings.Split(workspace.GitOut(repo, "stash", "list", "--format=%gd %gs"), "\n") {
+			if subject, found := strings.CutPrefix(line, ref+" "); found {
+				return strings.HasPrefix(subject, "On "+agentScratch) || strings.HasPrefix(subject, "WIP on "+agentScratch)
+			}
+		}
+	}
+	return false
 }
 
 // dangerousGit reports a git command that rewrites history or discards work. isPath tells a path from a commit or branch.
