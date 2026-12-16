@@ -47,6 +47,10 @@
           imagemagick # contact sheets of rendered pages
           ocrmypdf # ocr for scanned pdfs
           pandoc # html notes to text
+          pkgs.inputs.mddog.mddog # markdown viewer
+          glow # markdown viewer
+          serve
+          mosh
 
           # fonts
           nerd-fonts.hack
@@ -58,9 +62,6 @@
           gawk
 
           # cli tools
-          mosh
-          glow
-          serve
           terminal-notifier
           blueutil
 

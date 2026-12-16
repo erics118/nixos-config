@@ -129,6 +129,13 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    mddog = {
+      url = "github:qu8n/mddog";
+      inputs.nixpkgs.follows = "nixpkgs";
+      # upstream uses this one only on Intel Macs
+      inputs.nixpkgs-26_05-darwin.follows = "nixpkgs";
+    };
+
     smart-splits-backend-tmux-src = {
       url = "github:smart-splits-nvim/backend-tmux";
       flake = false;

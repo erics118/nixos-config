@@ -434,6 +434,29 @@
         "type": "github"
       }
     },
+    "mddog": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ],
+        "nixpkgs-26_05-darwin": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797386346,
+        "narHash": "sha256-b6IGO7D5sIrBJkEOK5aey/lwZz/b41MFveU+3rVtovk=",
+        "owner": "qu8n",
+        "repo": "mddog",
+        "rev": "04415f60703e66b800ecac8a53aaf566a703fc6b",
+        "type": "github"
+      },
+      "original": {
+        "owner": "qu8n",
+        "repo": "mddog",
+        "type": "github"
+      }
+    },
     "mkdocs-catppuccin": {
       "flake": false,
       "locked": {
@@ -651,6 +674,7 @@
         "home-manager": "home-manager",
         "hyprland-contrib": "hyprland-contrib",
         "import-tree": "import-tree",
+        "mddog": "mddog",
         "mosh-src": "mosh-src",
         "nix-homebrew": "nix-homebrew",
         "nix-index-database": "nix-index-database",
