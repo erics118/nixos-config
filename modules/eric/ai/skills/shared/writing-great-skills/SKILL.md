@@ -7,6 +7,8 @@ A skill exists to wrangle determinism out of a stochastic system. **Predictabili
 
 **Bold terms** are defined in [`GLOSSARY.md`](GLOSSARY.md); look them up there for the full meaning.
 
+Skills never mention the user's own name. Write "the user", in the description and the body alike.
+
 ## Invocation
 
 Two choices, trading different costs:

@@ -5,12 +5,12 @@ description: Use when the user asks to update, write, or post their CEV work log
 
 # work-log
 
-Never do the work log without Eric's explicit approval.
+Never do the work log without the user's explicit approval.
 
 The work log is the Confluence page "Eric's Work Logs 2026-27" (page id 758874338, space `cev`), edited through the `cornell-confluence` MCP. It has one entry for every Tuesday and Saturday, newest first.
 
 1. Read the page. Note the newest dated entry. The dates to write are every Tuesday and Saturday after it, up to today. Done when you have that list of dates.
-2. For each date, the window runs from 5pm on the previous entry's date to 5pm on this date. Collect everything Eric did for CEV in it from all of these sources:
+2. For each date, the window runs from 5pm on the previous entry's date to 5pm on this date. Collect everything the user did for CEV in it from all of these sources:
    - `git log` in every repo under `~/dev/cornell/club/cev/` with commits in the window, all branches.
    - GitHub, since local clones can be stale: `gh search commits --author erics118 --owner cornellev`, `gh search prs --author erics118 --owner cornellev`, and `gh search prs --commenter erics118 --owner cornellev`, each limited to the window.
    - `.eric/` in those repos: notes, plans, designs, approach files, and uncommitted work.

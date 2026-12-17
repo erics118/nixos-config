@@ -22,4 +22,4 @@ Each agent stores sessions as JSONL:
   - Find: `ls ~/.pi/agent/sessions | rg <repo-name>`
   - User messages: `jq -r 'select(.type=="message" and .message.role=="user") | .message.content | if type=="string" then . else (map(select(.type=="text").text) | join("\n")) end' FILE`
 
-Start with the sessions for the current repo, newest first (`ls -t`). Search user messages with `rg` before reading whole transcripts, since they are large. Quote what you found with the file path and date. Transcript timestamps are UTC: give times in Eric's local time, converted with `date -d`.
+Start with the sessions for the current repo, newest first (`ls -t`). Search user messages with `rg` before reading whole transcripts, since they are large. Quote what you found with the file path and date. Transcript timestamps are UTC: give times in the user's local time, converted with `date -d`.
