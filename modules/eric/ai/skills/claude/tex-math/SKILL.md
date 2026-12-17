@@ -1,6 +1,6 @@
 ---
 name: tex-math
-description: Use before writing a chat reply that contains math (a formula, a symbol, a derivation) or a table with math in it.
+description: Use before writing a chat reply that contains math (a formula, a symbol, a derivation) or a table with math in it, or math in a markdown file.
 ---
 
 # tex-math
@@ -25,3 +25,8 @@ replies as images. Write math so it draws.
 
 Before sending, check every table in the reply: each one is a single LaTeX `array` or contains
 no `$`.
+
+## Markdown files
+
+The user reads `.md` files in `mdd`, not through the mod, and its rules differ. Follow the `mdd`
+skill (`~/nixos-config/modules/eric/ai/skills/shared/mdd/SKILL.md`).

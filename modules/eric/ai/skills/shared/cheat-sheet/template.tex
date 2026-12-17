@@ -1,0 +1,122 @@
+\documentclass[9pt]{extarticle}
+
+\usepackage[letterpaper,landscape,margin=0.2in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{cmbright}
+% cmbright has no upright Phi that reads as a normal cdf
+\DeclareSymbolFont{cmupright}{OT1}{cmr}{m}{n}
+\DeclareMathSymbol{\Phi}{\mathalpha}{cmupright}{"08}
+% narrow helvetica, set before mathastext so math letters are as narrow as the text
+\usepackage[scaled]{helvet}
+\renewcommand{\familydefault}{\sfdefault}
+\renewcommand{\seriesdefault}{c}
+\renewcommand{\bfdefault}{bc}
+% noequal keeps the math =, since the slash of \ne misses helvet's
+\usepackage[italic,defaultmathsizes,noequal]{mathastext}
+\usepackage{multicol}
+\usepackage{xcolor}
+\usepackage{ragged2e}
+% without these a long formula stretches the spaces before it
+\setlength{\RaggedRightRightskip}{0pt plus 1fil}
+\hyphenpenalty=10000
+\usepackage{tcolorbox}
+
+% the size and column count of the whole sheet. printed: 6.8pt in 4 columns.
+% copied by hand: \fontsize{9}{10.2} and 3. math is 0.95 of the text, to match helvet's scaling
+\newcommand{\sheetsize}{\fontsize{6.8}{7.65}\selectfont}
+\newcommand{\sheetcolumns}{4}
+\DeclareMathSizes{6.8}{6.45}{4.95}{4.2}
+\DeclareMathSizes{9}{8.55}{6.5}{5.5}
+
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0pt}
+\setlength{\columnsep}{0.06in}
+\setlength{\columnseprule}{0.2pt}
+\setlength{\tabcolsep}{2pt}
+\setlength{\fboxsep}{0.8pt}
+\setlength{\lineskiplimit}{0.3pt}
+\setlength{\lineskip}{0.3pt}
+\raggedcolumns
+% a column never ends or starts with a single line of a wrapped entry
+\clubpenalty=10000
+\widowpenalty=10000
+
+% a color means one kind of line, everywhere on the sheet
+\definecolor{stepc}{RGB}{0,70,160}
+\definecolor{labc}{RGB}{105,20,140}
+\definecolor{egc}{RGB}{0,115,45}
+\definecolor{keyc}{RGB}{200,0,0}
+
+% titles use \nobreak, since needspace misreads the room left in a multicols column
+% \hd{topic}: shaded topic header
+\newcommand{\hd}[1]{\par\vspace{1pt}\noindent\colorbox{black!12}{\parbox{\dimexpr\linewidth-2\fboxsep\relax}{\bfseries #1}}\par\nobreak\vspace{0.3pt}}
+% \mt{given and asked}: title of one method, blue
+\newcommand{\mt}[1]{\par\vspace{0.6pt}\ifmust\begin{mustbox}\mttext{#1}\end{mustbox}\else\mttext{#1}\fi\nobreak\vspace{0.3pt}}
+\newcommand{\mttext}[1]{\noindent{\color{stepc}\bfseries #1}\par}
+% \st{1.}{step}: one numbered step, blue number
+\newcommand{\st}[2]{\entry{stepc}{0em}{#1}{#2}}
+% \f{label}{content}: one fact, purple label. \fs: one case under the line above, indented
+\newcommand{\f}[2]{\entry{labc}{0em}{#1}{#2}}
+\newcommand{\fs}[2]{\entry{labc}{0.8em}{#1}{#2}}
+% \eg{setup}: a worked example, green. \egs{step}: each line of it
+\newcommand{\eg}[1]{\entry{egc}{0em}{eg}{#1}}
+\newcommand{\egs}[1]{\entry{egc}{0em}{$\triangleright$}{#1}}
+% \key{words}: the words a question turns on, red
+\newcommand{\key}[1]{{\color{keyc}#1}}
+\newcommand{\entry}[4]{\par\ifmust\begin{mustbox}\entrytext{#1}{#2}{#3}{#4}\end{mustbox}\else\entrytext{#1}{#2}{#3}{#4}\fi}
+\newcommand{\entrytext}[4]{\noindent\hangindent=\dimexpr#2+0.8em\relax\hangafter=1\hspace*{#2}\ifx\relax#3\relax\else{\color{#1}\bfseries #3}\ \fi#4\par}
+
+% yellow, only when he copies by hand: behind every line inside a must environment.
+% a table to copy goes straight in a mustbox
+\newif\ifmust
+\newenvironment{must}{\par\musttrue}{\par}
+\newtcolorbox{mustbox}{colback=yellow!25,colframe=yellow!25,boxrule=0pt,arc=0pt,boxsep=0pt,left=1pt,right=1pt,top=1pt,bottom=1.2pt,enlarge left by=-1pt,enlarge right by=-1pt,before skip=0.6pt,after skip=0.6pt,before upper={\RaggedRight\setlength{\parindent}{0pt}\setlength{\parskip}{0pt}}}
+
+\newcommand{\Var}{\operatorname{Var}}
+\newcommand{\Exp}{\operatorname{Exp}}
+
+\begin{document}
+\sheetsize
+\begin{multicols*}{\sheetcolumns}
+    \RaggedRight
+
+    % replace everything below. it shows each macro once
+
+    \hd{SVM}
+    \f{Not separable}{hard margin has \key{no solution}. Use soft margin}
+    \mt{Given two $(w,b)$, asked which has the lower soft-margin objective $J$}
+    \st{1.}{use the regularizer exactly as given: $\|w\|^2$ or $\frac12\|w\|^2$}
+    \st{2.}{each point: score $s=w^\top x_i+b$, then $y_is$, then hinge $\max(0,1-y_is)$}
+    \st{3.}{$J$ = regularizer $+\,C\sum_i$ hinge}
+    \st{4.}{solve $J_A(C)=J_B(C)$. Larger $C$ favors the smaller $\sum_i$ hinge}
+    \eg{$J=\frac12\|w\|^2+C\sum$ hinge. $x_1=(1.5,0)$, $y_1=+1$. $x_2=(-2,0)$, $y_2=-1$. $x_3=(0.25,0)$, $y_3=-1$}
+    \egs{A: $w=(2,0)$, $b=0$: regularizer $2$, hinges $0,0,1.5$: $J_A=2+1.5C$}
+    \egs{B: $w=(4,0)$, $b=-1.5$: regularizer $8$, hinges $0,0,0.5$: $J_B=8+0.5C$}
+    \egs{equal at $C=6$: A wins for $C<6$, B for $C>6$}
+
+    \hd{Distributions}
+    \begin{mustbox}
+        {\renewcommand{\arraystretch}{1.5}%
+            \begin{tabular}{@{}lllll@{}}
+                Name            & pmf / density                     & Mean             & Var                 & mgf                       \\
+                \hline
+                $\Exp(\lambda)$ & $\lambda e^{-\lambda x}$, $x\ge0$ & $\frac1\lambda$  & $\frac1{\lambda^2}$ & $\frac\lambda{\lambda-t}$ \\
+            \end{tabular}}
+    \end{mustbox}
+
+    \hd{Functions of a random variable}
+    \begin{must}
+        \mt{Given the distribution of $X$, asked for the cdf or density of $Y=g(X)$}
+        % ASV section 5.2
+        \f{$Y=X^2$, $X$ cts:}{}
+        \fs{$t<0$:}{$F_Y(t)=0$, since $Y\ge0$}
+        \fs{$t\ge0$:}{$F_Y(t)=P(-\sqrt t\le X\le\sqrt t)=F_X(\sqrt t)-F_X(-\sqrt t)$}
+        \fs{density, $t>0$:}{$f_Y(t)=\frac{f_X(\sqrt t)+f_X(-\sqrt t)}{2\sqrt t}$}
+    \end{must}
+    \eg{$X\sim\Exp(3)$, $Y=X^2$. Asked: $f_Y$}
+    \egs{cdf, $t\ge0$: $F_Y(t)=P(X\le\sqrt t)=1-e^{-3\sqrt t}$}
+    \egs{density, $t>0$: $f_Y(t)=\frac{3}{2\sqrt t}e^{-3\sqrt t}$}
+
+\end{multicols*}
+\end{document}
