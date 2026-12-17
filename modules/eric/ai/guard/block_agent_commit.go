@@ -51,7 +51,7 @@ func blockAgentCommit(h *hook) decision {
 		"Agent commits need approval in this repo. Approve this commit, or deny it and commit yourself.")
 }
 
-// inNewRepo reports a call that can only run in a repo the command makes in an eric-agent-scratch- folder. were the
+// inNewRepo reports a call that can only run in a repo the command makes in a scratch folder. were the
 // init, clone, or cd before it to fail, a commit would land in the repo around it, so && must join them.
 // git -C needs no &&, since it runs nothing in a folder that is not there
 func (h *hook) inNewRepo(c shell.Call) bool {
@@ -67,7 +67,10 @@ func (h *hook) inNewRepo(c shell.Call) bool {
 	})
 }
 
-// newScratchRepo is the new folder in an eric-agent-scratch- folder that a git init or clone makes, or "".
+// a path in a folder named as new-scratch.sh names one, .eric/scratch/<YYYY-MM-DD>-<topic>
+var inScratchFolder = regexp.MustCompile(`/\.eric/scratch/\d{4}-\d{2}-\d{2}-`)
+
+// newScratchRepo is the new folder in a scratch folder that a git init or clone makes, or "".
 // a new folder made any other way belongs to the repo around it, or is a worktree of a real one
 func newScratchRepo(c shell.Call) string {
 	r, _ := c.Git()
@@ -81,7 +84,7 @@ func newScratchRepo(c shell.Call) string {
 		return ""
 	}
 	p := shell.ResolveIn(c.Repo(), dir)
-	if !strings.Contains(p, "/.eric/scratch/"+agentScratch) || workspace.Exists(p) {
+	if !inScratchFolder.MatchString(p) || workspace.Exists(p) {
 		return ""
 	}
 	return p

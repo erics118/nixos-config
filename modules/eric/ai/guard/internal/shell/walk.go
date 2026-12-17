@@ -1059,7 +1059,7 @@ func (s *state) slashFreeSubst(cs *syntax.CmdSubst) bool {
 
 // ScratchMark names the folder the guard stands in for a fresh scratch directory. it has to resolve to an untracked
 // path, so the write under it clears the checks, and to start as every scratch folder does
-const ScratchMark = "eric-agent-scratch-fresh"
+const ScratchMark = "0000-00-00-fresh"
 
 // printsLastLine reports a tail that prints only the last line it reads, such as tail -1
 func (s *state) printsLastLine(st *syntax.Stmt) bool {

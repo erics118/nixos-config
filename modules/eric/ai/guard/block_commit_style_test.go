@@ -27,6 +27,13 @@ func TestCommitStyle(t *testing.T) {
 		"git commit --amend --no-edit",
 		"git merge --no-edit topic",
 		"rg -n 'git commit -m' notes.md",
+		// messages git writes itself
+		"git commit -F .git/MERGE_MSG",
+		"git commit -q --file=\"$(git rev-parse --git-dir)/SQUASH_MSG\"",
+		"git commit -m \"Merge branch 'topic' into main\"",
+		"git commit -m \"Merge remote-tracking branch 'origin/main'\"",
+		"git commit -m 'Revert \"fix sketchybar\"' -m 'This reverts commit 0123abc.'",
+		"git commit -q -F - <<'EOF'\nSquashed commit of the following:\n\ncommit 0123abc\nAuthor: Eric\nEOF",
 	} {
 		if o := run(cmd, "block-commit-style"); !o.empty {
 			t.Errorf("%q: got %q (%s), want allow", cmd, o.kind, o.reason)
@@ -40,6 +47,9 @@ func TestCommitStyle(t *testing.T) {
 		"git commit -m '" + long + "'":                                  "51 characters",
 		"git commit -m 'fix(spotify-player): " + long + "'":             "51 characters",
 		"git commit -m 'Fix sketchybar'":                                "capital",
+		"git commit -m 'Merge the two wezterm configs'":                 "capital",
+		"git commit -m 'Revert to the old padding'":                     "capital",
+		"git commit -F notes/msg.txt":                                   "-m",
 		"git commit -F msg.txt":                                         "-m",
 		"git add -A && git commit -q -m 'Fix sketchybar' && git log -1": "capital",
 	} {

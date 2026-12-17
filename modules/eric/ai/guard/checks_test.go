@@ -696,7 +696,7 @@ var cases = map[string][]group{
 		{want: "deny", reason: "sentences", cmds: []string{"git commit -m 'fix sketchybar\n\nIt broke on 27.2.'"}},
 	},
 	"block-scratchpad": {
-		{want: "allow", cmds: []string{"echo x > .eric/scratch/eric-agent-scratch-2026-01-01-x/a.txt", "cat /private/tmp/claude-501/s/1/scratchpad/a.txt"}},
+		{want: "allow", cmds: []string{"echo x > .eric/scratch/2026-01-01-x/a.txt", "cat /private/tmp/claude-501/s/1/scratchpad/a.txt"}},
 		{want: "deny", reason: "new-scratch.sh", cmds: []string{"echo x > /private/tmp/claude-501/s/1/scratchpad/a.txt",
 			"mkdir -p /tmp/claude-501/s/1/scratchpad/y", "cd /private/tmp/claude-501/s/1/scratchpad && echo x > a.txt",
 			"cp tracked.txt /private/tmp/claude-501/-Users-x/abc/scratchpad/"}},
@@ -794,47 +794,47 @@ var cases = map[string][]group{
 			"git subtree add --prefix=x r main"}},
 		// a repo the command makes in an agent's scratch folder is the agent's own
 		{want: "allow", cmds: []string{
-			`S={repo}/.eric/scratch/eric-agent-scratch-x/demo; mkdir -p "$S" && cd "$S" && git init && git commit -m x`,
-			`S=.eric/scratch/eric-agent-scratch-x; git init -q -b main $S/d && git -C $S/d commit -qm x`,
-			`S=$PWD/.eric/scratch/eric-agent-scratch-x/c; git clone -q . "$S" && cd -- "${S:?}" && git checkout -b y && git commit -m x`,
-			"cd .eric/scratch/eric-agent-scratch-x && git init r && cd r && git add -A && git commit -m x",
-			"(git init .eric/scratch/eric-agent-scratch-x/r && cd .eric/scratch/eric-agent-scratch-x/r && git commit -m x)",
+			`S={repo}/.eric/scratch/2026-01-01-x/demo; mkdir -p "$S" && cd "$S" && git init && git commit -m x`,
+			`S=.eric/scratch/2026-01-01-x; git init -q -b main $S/d && git -C $S/d commit -qm x`,
+			`S=$PWD/.eric/scratch/2026-01-01-x/c; git clone -q . "$S" && cd -- "${S:?}" && git checkout -b y && git commit -m x`,
+			"cd .eric/scratch/2026-01-01-x && git init r && cd r && git add -A && git commit -m x",
+			"(git init .eric/scratch/2026-01-01-x/r && cd .eric/scratch/2026-01-01-x/r && git commit -m x)",
 			// git -C on a folder that is not there runs nothing
-			"S=.eric/scratch/eric-agent-scratch-x/r; git init $S; git -C $S add -A; git -C $S commit -m x",
-			"cd sub; S={repo}/.eric/scratch/eric-agent-scratch-x/r\ngit clone -q . $S\ngit -C $S commit -m x"}},
+			"S=.eric/scratch/2026-01-01-x/r; git init $S; git -C $S add -A; git -C $S commit -m x",
+			"cd sub; S={repo}/.eric/scratch/2026-01-01-x/r\ngit clone -q . $S\ngit -C $S commit -m x"}},
 		{setup: scratchScript, env: map[string]string{"HOME": "{home}"}, want: "allow", cmds: []string{
 			`d=$(~/.agents/bin/new-scratch.sh t) && git init "$d/r" && git -C "$d/r" commit -m x`,
 			`d=$(~/.agents/bin/new-scratch.sh t); git init -q "$d/r" && cd "$d/r" && git commit -m x`}},
 		// a clone, init, or cd that may have failed leaves the commit in the repo around it
 		{want: "deny", reason: "does not exist", cmds: []string{
-			"S=.eric/scratch/eric-agent-scratch-x/b\ngit clone https://x.test/a/b $S\ncd $S\ngit add -A\ngit commit -m x",
-			"S={repo}/.eric/scratch/eric-agent-scratch-x/b; git init $S; cd $S; git commit -m x",
-			"S={repo}/.eric/scratch/eric-agent-scratch-x/b; git init $S; cd $S && git commit -m x",
-			"S={repo}/.eric/scratch/eric-agent-scratch-x/b; cd $S; git init && git commit -m x",
-			"S={repo}/.eric/scratch/eric-agent-scratch-x/b; git clone u $S | tail -1 && cd $S && git commit -m x",
-			"S={repo}/.eric/scratch/eric-agent-scratch-x/b; mkdir -p $S && cd $S && { git init; git commit -m x; }",
-			"S={repo}/.eric/scratch/eric-agent-scratch-x/b; git init $S || true && cd $S && git commit -m x",
-			"S={repo}/.eric/scratch/eric-agent-scratch-x/b; ! git init $S && cd $S && git commit -m x",
-			"S=.eric/scratch/eric-agent-scratch-x; cd $S; git init r; git -C r commit -m x",
+			"S=.eric/scratch/2026-01-01-x/b\ngit clone https://x.test/a/b $S\ncd $S\ngit add -A\ngit commit -m x",
+			"S={repo}/.eric/scratch/2026-01-01-x/b; git init $S; cd $S; git commit -m x",
+			"S={repo}/.eric/scratch/2026-01-01-x/b; git init $S; cd $S && git commit -m x",
+			"S={repo}/.eric/scratch/2026-01-01-x/b; cd $S; git init && git commit -m x",
+			"S={repo}/.eric/scratch/2026-01-01-x/b; git clone u $S | tail -1 && cd $S && git commit -m x",
+			"S={repo}/.eric/scratch/2026-01-01-x/b; mkdir -p $S && cd $S && { git init; git commit -m x; }",
+			"S={repo}/.eric/scratch/2026-01-01-x/b; git init $S || true && cd $S && git commit -m x",
+			"S={repo}/.eric/scratch/2026-01-01-x/b; ! git init $S && cd $S && git commit -m x",
+			"S=.eric/scratch/2026-01-01-x; cd $S; git init r; git -C r commit -m x",
 			// mkdir makes the folder even when the clone fails
-			"S=.eric/scratch/eric-agent-scratch-x/b; mkdir -p $S; git clone u $S; git -C $S commit -m x"}},
+			"S=.eric/scratch/2026-01-01-x/b; mkdir -p $S; git clone u $S; git -C $S commit -m x"}},
 		{setup: scratchScript, env: map[string]string{"HOME": "{home}"}, want: "deny", cmds: []string{
 			`d=$(~/.agents/bin/new-scratch.sh t); git clone u "$d"; git -C "$d" commit -m x`,
 			`d=$(~/.agents/bin/new-scratch.sh t); git init "$d/r"; cd "$d/r"; git commit -m x`}},
 		// with no git init, a new folder there is part of the repo around it or a worktree of another
 		{want: "deny", reason: "does not exist", cmds: []string{
-			"S=.eric/scratch/eric-agent-scratch-x/demo; mkdir -p $S && cd $S && git commit -m x",
-			"S=.eric/scratch/eric-agent-scratch-x/wt; git worktree add -b y $S && cd $S && git commit -m x",
+			"S=.eric/scratch/2026-01-01-x/demo; mkdir -p $S && cd $S && git commit -m x",
+			"S=.eric/scratch/2026-01-01-x/wt; git worktree add -b y $S && cd $S && git commit -m x",
 			"git init new && cd new && git commit -m x", "S=.eric/scratch/notes/demo; git init $S && git -C $S commit -m x",
-			"git init .eric/scratch/eric-agent-scratch-x/a && git -C .eric/scratch/eric-agent-scratch-x/b commit -m x"}},
+			"git init .eric/scratch/2026-01-01-x/a && git -C .eric/scratch/2026-01-01-x/b commit -m x"}},
 		// one that exists follows its repo's setting
 		{setup: func(f *fixture) {
-			f.write(".eric/scratch/eric-agent-scratch-x/demo/f", "x\n")
-			f.git(".", "worktree", "add", "-q", "-b", "feat", ".eric/scratch/eric-agent-scratch-x/wt")
+			f.write(".eric/scratch/2026-01-01-x/demo/f", "x\n")
+			f.git(".", "worktree", "add", "-q", "-b", "feat", ".eric/scratch/2026-01-01-x/wt")
 		}, want: "deny", reason: "are off", cmds: []string{
-			"cd .eric/scratch/eric-agent-scratch-x/demo && git init && git commit -m x",
-			"cd .eric/scratch/eric-agent-scratch-x/wt && git init && git commit -m x",
-			"S=.eric/scratch/eric-agent-scratch-x/new; git init $S && git -C $S commit -m x; git commit -m x"}},
+			"cd .eric/scratch/2026-01-01-x/demo && git init && git commit -m x",
+			"cd .eric/scratch/2026-01-01-x/wt && git init && git commit -m x",
+			"S=.eric/scratch/2026-01-01-x/new; git init $S && git -C $S commit -m x; git commit -m x"}},
 		// an eric-agent-scratch- branch is the agent's own, so a command that moves only it needs no setting,
 		// but one that can move another branch still does
 		{setup: func(f *fixture) { f.git(".", "checkout", "-q", "-b", "eric-agent-scratch-x") }, want: "allow", cmds: []string{
@@ -1727,7 +1727,7 @@ func TestDurableWriteNote(t *testing.T) {
 			t.Errorf("%s: got %q (%s), want the sourcing note", p, o.kind, o.context)
 		}
 	}
-	for _, p := range []string{f.repo + "/src/main.go", f.repo + "/.eric/scratch/eric-agent-scratch-2026-01-01-x/a.txt"} {
+	for _, p := range []string{f.repo + "/src/main.go", f.repo + "/.eric/scratch/2026-01-01-x/a.txt"} {
 		if o := call("claude", p); !o.empty {
 			t.Errorf("%s: got %q (%s), want nothing", p, o.kind, o.context)
 		}

@@ -228,7 +228,7 @@ XDG_STATE_HOME=$mode_state expect_quiet agent-mode-repo-session-off agent-mode.s
 git init -q "$repo/plain"
 XDG_STATE_HOME=$mode_state expect_quiet agent-mode-other-repo agent-mode.sh "$(auto_in s2 "$repo/plain")"
 
-# prompt-timeout.sh denies every approval prompt after the wait, and leaves claude's question box to its own timer
+# prompt-timeout.sh denies every approval prompt and question box after the wait
 tested+=(prompt-timeout.sh)
 prompt_in() { jq -nc --arg t "$1" '{hook_event_name:"PermissionRequest",tool_name:$t,tool_input:{}}'; }
 start=$(date +%s)
@@ -248,10 +248,11 @@ for tool in Edit mcp__claude_ai_Todoist__delete-object; do
       exit 1
     }
 done
-[ -z "$(PROMPT_TIMEOUT=0 "$hooks/prompt-timeout.sh" <<<"$(prompt_in AskUserQuestion)")" ] || {
-  printf 'FAIL prompt-timeout answered a question\n'
-  exit 1
-}
+PROMPT_TIMEOUT=0 "$hooks/prompt-timeout.sh" <<<"$(prompt_in AskUserQuestion)" |
+  jq -e '.hookSpecificOutput.decision | .behavior == "deny" and (.message | contains("question"))' >/dev/null || {
+    printf 'FAIL prompt-timeout left a question waiting\n'
+    exit 1
+  }
 printf 'ok prompt-timeout\n'
 
 # every script settings.json runs from this directory

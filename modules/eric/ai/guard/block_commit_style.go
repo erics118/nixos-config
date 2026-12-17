@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -27,7 +28,15 @@ var (
 	catHeredoc = regexp.MustCompile(`(?s)\$\(\s*cat <<-?\s*\\?['"]?(\w+)['"]?\n(.*)`)
 	// a conventional commit prefix, fix: or feat(scope):
 	commitPrefix = regexp.MustCompile(`^\w+(\([^)]*\))?!?: `)
+	// the first line of a message git writes itself, for a merge, a revert, or a squash
+	gitTitle = regexp.MustCompile(`^(Merge (branch|remote-tracking branch|tag|commit|pull request) |(Revert|Reapply) "|Squashed commit of the following:$)`)
 )
+
+// gitMessageFile reports a file git writes a message into, for a merge or a squash
+func gitMessageFile(path string) bool {
+	base := filepath.Base(path)
+	return base == "MERGE_MSG" || base == "SQUASH_MSG"
+}
 
 // hold agent commit messages to the user's style: a short lowercase title, and at most a short list under it.
 // claude's own trailers do not count, since strip-claude-attribution removes them
@@ -38,8 +47,11 @@ func blockCommitStyle(h *hook) decision {
 		}
 		r, _ := c.Git()
 		var lines []string
+		gitWritten := false
 		for _, o := range shell.SubOpts(r) {
 			switch {
+			case o.Is("-F", "--file") && len(o.Values) > 0 && gitMessageFile(o.Values[0]):
+				gitWritten = true
 			case o.Is("-m", "--message") && len(o.Values) > 0:
 				msg := o.Values[0]
 				// the value of a substitution is not known, so read its heredoc from the command
@@ -59,7 +71,7 @@ func blockCommitStyle(h *hook) decision {
 				}
 			}
 		}
-		if len(lines) == 0 {
+		if gitWritten || len(lines) == 0 || gitTitle.MatchString(lines[0]) {
 			continue
 		}
 		title, body := lines[0], lines[1:]

@@ -67,7 +67,8 @@ func warnCommentBlock(h *hook) string {
 		return ""
 	}
 	loc := locate(f, string(file), lines[end-longest+1:end+1])
-	return fmt.Sprintf("comment block of %d lines ending at %s. AGENTS.md: one line is best, two or three max, never a rationale/essay block. cut it to the durable fact or delete it.\n", longest, loc)
+	return fmt.Sprintf("comment block of %d lines ending at %s. The user's instructions allow one to three lines. "+
+		"Cut facts until it fits, or delete it. Never join lines into longer ones to fit.\n", longest, loc)
 }
 
 // longestComment is the length of the longest run of comment lines and the index of its last line,

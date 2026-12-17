@@ -12,7 +12,7 @@ func TestGateNamesMissingFolder(t *testing.T) {
 	f.git(".", "config", "eric-agent.push", "on")
 	for check, cmds := range map[string][]string{
 		"block-agent-commit": {"git -C gone commit -m x", "git worktree add -b x gone && cd gone && git cherry-pick HEAD"},
-		"block-agent-push":   {"git -C gone push", "S=.eric/scratch/eric-agent-scratch-x/d; git init $S && git -C $S push"},
+		"block-agent-push":   {"git -C gone push", "S=.eric/scratch/2026-01-01-x/d; git init $S && git -C $S push"},
 	} {
 		for _, cmd := range cmds {
 			in := map[string]any{"cwd": f.repo, "tool_name": "Bash", "tool_input": map[string]any{"command": cmd}}
