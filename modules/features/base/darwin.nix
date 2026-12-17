@@ -211,6 +211,10 @@
     # callers: modules/eric/cli/scripts/darwin/keepawake.sh and the sketchybar sleep and battery items
     # sudoers matches arguments exactly, so a caller's pmset arguments must match a rule here verbatim
     security.sudo.extraConfig = ''
+      # one approval unlocks sudo in every terminal and agent shell, since a remote session can't use touch id
+      # sudo -k locks it again
+      Defaults:eric timestamp_type=global
+      Defaults:eric timestamp_timeout=30
       %admin ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1, /usr/bin/pmset -a disablesleep 0
       %admin ALL=(root) NOPASSWD: /usr/bin/pmset -a powermode 0, /usr/bin/pmset -a powermode 1, /usr/bin/pmset -a powermode 2
     '';
