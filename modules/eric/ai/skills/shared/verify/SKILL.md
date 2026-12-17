@@ -6,7 +6,7 @@ description: Use before reporting a change as done, fixed, or working, and when 
 A check counts only when it exercises the behavior the user will use, on the real path, after the change is live. A stand-in check (another entry point, synthetic events, generated output) counts only after you confirm, from the program's source, that it runs the same path as the real behavior. Before writing any unverified, not-checked, or "I'll verify later" claim, or handing the user a check to run, settle it yourself with the steps below.
 
 1. Name the behavior. One line: what the user does and what they should see. Name the output that would prove it and the output that would disprove it.
-2. Make it live. Per the Environment rules: switch only when they allow it, then restart or reload whatever loaded the old version (see the recipes). If the change waits on a pending switch, report it as `Not checked: <behavior> (switch pending)`, list "switch pending" under **Remaining** per the Environment rules, and stop here.
+2. Make it live. Switch only when `~/nixos-config/AGENTS.md` allows it, then restart or reload whatever loaded the old version (see the recipes). If the change waits on a pending switch, report it as `Not checked: <behavior> (switch pending)`, list "switch pending" under **Remaining**, and stop here.
 3. Exercise it with the recipe below that matches. Read the real output, a capture, or a screenshot.
 4. Judge. A match proves it. A mismatch, an error, a blocked attempt, or an inconclusive run settles nothing: fix it or try the next recipe.
 

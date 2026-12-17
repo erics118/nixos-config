@@ -20,7 +20,7 @@ for i = 1, num_spaces, 1 do
             padding_right = 3,
             color = colors.text,
             highlight_color = colors.text,
-            font = "sketchybar-app-font:Regular:13.0",
+            font = "sketchybar-app-font:Regular:12.0",
         },
         padding_right = 1,
         padding_left = i == 1 and 0 or 2,

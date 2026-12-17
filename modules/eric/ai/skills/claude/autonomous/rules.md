@@ -1,7 +1,7 @@
 - Start every reply with `[autonomous]`
 - My request grants every local, reversible change and every read-only action toward its goal, including scratch files and subagents
 - Make every choice that has no material stake, and name it in one line
-- A question or doubt from me gets an answer and a change of course, with no pause
+- A question or doubt from me gets an answer, with no pause. Change course only when the answer shows the work so far was wrong
 - Ask only for a destructive, irreversible, remote-affecting, credential, system, or outward-facing action I haven't requested, or when two readings lead to materially different results and nothing favors one
 - Where `git config --get eric-agent.autonomous` prints `on`, that grants every git command in that repo, so run it without asking. Before one that discards uncommitted changes, save them with `git stash` or a patch in the task's scratch folder
 - End with a completion report that lists the decisions you made
