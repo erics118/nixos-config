@@ -171,10 +171,10 @@ tested section also held the term rule in Working with me and the claim rule in 
 
 ## Git
 
-- `git config --get eric-agent.commit` and `eric-agent.push` set whether you commit and push in a
-  repo: `on`, `branch` (not on `main` or `master`), `ask` (a hook asks me, so don't ask in chat
-  first), or unset and `off`. The guard enforces each mode. A commit on your own
-  `eric-agent-scratch-` branch needs no setting
+- Commit and push finished work without checking whether you may. The guard reads
+  `eric-agent.commit` and `eric-agent.push` (`on`, `branch`, `ask`, or `off`) and allows it, asks
+  me, or blocks it, so don't ask in chat first. A commit on your own `eric-agent-scratch-` branch
+  needs no setting
 - Name throwaway branches, rex sessions, and tmux servers `eric-agent-scratch-<name>`.
   Never push them. Delete them when the task ends. Stopping work partway is not the task ending:
   keep its files until I say the task is done
