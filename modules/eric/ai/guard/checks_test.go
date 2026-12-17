@@ -66,6 +66,21 @@ func (f *fixture) write(rel, content string) {
 	writeFile(f.t, filepath.Join(f.repo, rel), content)
 }
 
+// envrcs gives the repo and its sub folder a direnv environment each, and direnvLoaded is a shell in the repo's
+func envrcs(f *fixture) {
+	f.write(".envrc", "use flake\n")
+	f.write("sub/.envrc", "use flake\n")
+	f.write("bin/npx", "#!/bin/sh\n")
+}
+
+var direnvLoaded = map[string]string{"PATH": "{repo}/bin", "DIRENV_FILE": "{repo}/.envrc"}
+
+func notes(f *fixture) {
+	for _, p := range []string{"notes/a.md", "notes/a.png", "scratch/a.md"} {
+		f.write(".eric/"+p, "a\n")
+	}
+}
+
 // executable, since some fixtures are scripts
 func writeFile(t *testing.T, path, content string) {
 	t.Helper()
@@ -1062,6 +1077,12 @@ var cases = map[string][]group{
 			`node --version && rg -n "writeFileSync" tracked.txt`, "python3 scripts/check.py && rg -n 'write_text' 'tracked.txt'"}},
 		{want: "deny", reason: "tracked.txt", cmds: []string{"for f in new.txt tracked.txt; do echo x > $f; done",
 			"for f in new tracked; do sed -i s/a/b/ $f.txt; done", "for d in sub .; do (cd $d && echo x > tracked.txt); done"}},
+		// an existing note is untracked but held to the same rule, where a new one, scratch, and an image are not
+		{setup: notes, want: "deny", reason: "is a note", cmds: []string{"sed -i s/a/b/ .eric/notes/a.md",
+			"cd .eric/notes; f=a.md; sed -i -e '3,6d' $f", "echo x >> .eric/notes/a.md",
+			`python3 -c "p='.eric/notes/a.md'; open(p, 'w').write('x')"`}},
+		{setup: notes, want: "allow", cmds: []string{"cat .eric/notes/a.md", "echo x > .eric/notes/new.md",
+			"sed -i s/a/b/ .eric/scratch/a.md", "cp /tmp/x.png .eric/notes/a.png", "cp .eric/notes/a.md .eric/scratch/a.md"}},
 		// a script that only reads a tracked file may write elsewhere
 		{want: "allow", cmds: []string{
 			`python3 -c "t=open('tracked.txt').read(); open(o+'/new.txt', 'w').write(t)"`,
@@ -1296,6 +1317,20 @@ var cases = map[string][]group{
 		{want: "deny", cmds: []string{`REX_SERVER="$HOME/Library/Application Support/rex/server.sock" rex server stop`,
 			"REX_SERVER='unix:///Users/eric/Library/Application%20Support/rex/server.sock' rex server stop",
 			"REX_SERVER=narwhal rex server stop", "REX_SERVER=/tmp/agent.sock rex -S narwhal kill x"}},
+	},
+	"block-direnv-exec": {
+		// the fixture's uname stub stands for a program the loaded environment puts on PATH
+		{setup: envrcs, env: direnvLoaded, want: "deny", reason: "Run `uname` without direnv exec", cmds: []string{"direnv exec . uname -a",
+			"cd sub && direnv exec .. uname | head -3"}},
+		// npx is what direnv exec runs, so the tool behind it need not be on PATH
+		{setup: envrcs, env: direnvLoaded, want: "deny", cmds: []string{"direnv exec {repo} npx agent-guard-no-such-tool",
+			// a folder with no .envrc of its own is in the one above it
+			"direnv exec ./home uname"}},
+		// another project's environment, and a program this one lacks
+		{setup: envrcs, env: direnvLoaded, want: "allow", cmds: []string{"direnv exec ./sub uname", "cd sub && direnv exec . uname",
+			"direnv exec . agent-guard-no-such-tool", "uname", "direnv allow ."}},
+		// a shell with no environment loaded has no other way in
+		{setup: envrcs, env: map[string]string{"PATH": "{repo}/bin", "DIRENV_FILE": ""}, want: "allow", cmds: []string{"direnv exec . uname"}},
 	},
 	"warn-nix-shell-installed": {
 		// the fixture's uname stub is on this PATH, so fetching uname through nix shell is wasted

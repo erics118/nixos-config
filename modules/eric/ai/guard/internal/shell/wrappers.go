@@ -2,6 +2,7 @@ package shell
 
 import (
 	"cmp"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -261,6 +262,25 @@ func (c Call) NixShelled() bool {
 		}
 	}
 	return false
+}
+
+// DirenvExec is the folder and program a call behind direnv exec names, or "" for both when it has none or the guard
+// cannot tell the folder. the program can itself be a wrapper, such as npx
+func (c Call) DirenvExec() (dir, prog string) {
+	for i, w := range c.prefix {
+		if program(w) != "direnv" || At(c.prefix, i+1) != "exec" {
+			continue
+		}
+		dir = At(c.prefix, i+2)
+		if !filepath.IsAbs(dir) {
+			if c.Dir == "" {
+				return "", ""
+			}
+			dir = filepath.Join(c.Dir, dir)
+		}
+		return dir, cmp.Or(At(c.prefix, i+3), At(c.Argv, 0))
+	}
+	return "", ""
 }
 
 func wrapperLen(a []string, greedy bool) int {

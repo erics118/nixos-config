@@ -57,6 +57,7 @@ var preChecks = []preCheck{
 	{meta{"block-mux-kill", shellTools}, blockMuxKill},
 	{meta{"block-worktree", shellTools}, blockWorktree},
 	{meta{"block-agent-worktree", []string{"Agent"}}, blockAgentWorktree},
+	{meta{"block-direnv-exec", shellTools}, blockDirenvExec},
 	{meta{"warn-nix-shell-installed", shellTools}, warnNixShellInstalled},
 	{meta{"block-write-tracked", []string{"Write"}}, blockWriteTracked},
 	{meta{"block-browser-url", []string{"mcp__claude-in-chrome__navigate", "mcp__claude-in-chrome__browser_batch"}}, blockBrowserURL},
