@@ -92,6 +92,7 @@
       wl-clipboard # wl-copy (used by grimblast copy mode)
       brightnessctl # XF86MonBrightness*
       playerctl # XF86AudioPlay/Next/Prev
+      pulseaudio # pactl and other clients for pipewire-pulse (the daemon stays off)
       libnotify # notify-send (grimblast --notify)
       swaynotificationcenter # notification daemon (swaync)
       hyprpolkitagent # polkit auth agent

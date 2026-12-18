@@ -39,7 +39,10 @@ in
     };
     boot.loader.efi.canTouchEfiVariables = true;
 
-    environment.systemPackages = [ pkgs.cloudflared ];
+    environment.systemPackages = [
+      pkgs.cloudflared
+      pkgs.pulseaudio # pactl
+    ];
 
     # docker's published ports skip the nixos firewall, so publish on loopback by default
     # a container meant to be public needs an explicit -p 0.0.0.0:...
