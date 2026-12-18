@@ -37,6 +37,9 @@
           "server string" = config.networking.hostName;
           "server role" = "standalone server";
           "map to guest" = "Never";
+          # with multichannel, macos dials every address samba advertises during time machine runs,
+          # including mullvad-br and lan ips that time out from the tailnet
+          "server multi channel support" = "no";
           "vfs objects" = "catia fruit streams_xattr";
           "fruit:metadata" = "stream";
           "fruit:model" = "MacSamba";
