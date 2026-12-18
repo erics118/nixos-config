@@ -64,6 +64,10 @@ in
     # wake-on-lan on the wired NIC
     networking.interfaces.enp5s0.wakeOnLan.enable = true;
 
+    # wifi on the same subnet as enp5s0 gave tailscale a second, slower lan path (73 ms vs 3 ms)
+    # that it kept switching to, under time machine's smb mount
+    networking.networkmanager.unmanaged = [ "wlo1" ];
+
     # persistent machine-check, memory, pcie error log
     hardware.rasdaemon.enable = true;
 
