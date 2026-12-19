@@ -180,8 +180,8 @@ tested section also held the term rule in Working with me and the claim rule in 
   keep its files until I say the task is done
 - Make one commit per finished feature or fix. Its message is one short line, all lowercase, that
   says what changed (add, remove, fix). Anything under it is minimal
-- After a push to a repo with CI, wait until `gh run list --commit <sha>` lists its run, then
-  watch it (`gh run watch`, in the background) before reporting done
+- After a push to a repo with CI, wait until `gh run list --commit "$(git rev-parse HEAD)"` lists
+  its run, then watch it (`gh run watch`, in the background) before reporting done
 - Never offer or ask to do something you're not allowed to do. You can't post or change anything
   on GitHub, such as a comment, a review, or a PR's title, description, or draft state. You can't
   set `eric-agent` keys in git config. Give me the text or command to use instead

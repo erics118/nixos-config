@@ -1242,6 +1242,17 @@ var cases = map[string][]group{
 		{want: "allow", cmds: []string{"trash f", "git rm f", "echo rm", "watch -n 1 ls", "chronic ls", "[ -f x ] && echo y",
 			`"$HOME/bin/tool" x`, "f() { echo; }; f"}},
 	},
+	"block-gh-short-sha": {
+		{want: "deny", cmds: []string{"gh run list --commit b23e2a2d", "gh run ls -c b23e2a2d", "gh run list --commit=b23e2a2d --json databaseId",
+			"gh run list -R o/r --commit abc1234"}},
+		// a short hash the shell fills in from git
+		{want: "deny", cmds: []string{`gh run list --commit "$(git rev-parse --short HEAD)"`, "gh run list --commit `git rev-parse --short=7 HEAD`",
+			`sha=$(git rev-parse --short HEAD); gh run list --commit "$sha"`, `gh run list -c "$(git log -1 --format=%h)"`}},
+		// a full sha-1 or sha-256 hash, one the shell fills in, and no --commit at all
+		{want: "allow", cmds: []string{"gh run list --commit b23e2a2d6e5a1f0c4b3d2e1f0a9b8c7d6e5f4a3b", `gh run list --commit "$(git rev-parse HEAD)"`,
+			`gh run list --commit "$sha"`, "gh run list", "gh run list --commit " + strings.Repeat("ab", 32), "gh pr list --commit abc",
+			`git status --short && gh run list --commit "$(git rev-parse HEAD)"`}},
+	},
 	"block-mux-kill": {
 		{want: "deny", cmds: []string{"tmux kill-server", "tmux kill-session -t main", "tmux killp -t 1", "TMUX_TMPDIR=/tmp/x tmux kill-server",
 			"pkill tmux", "killall tmux", `bash -c "tmux kill-server"`, "tmux -L default kill-server", "pkill tm[u]x",

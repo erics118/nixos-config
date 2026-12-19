@@ -44,6 +44,7 @@ var preChecks = []preCheck{
 	{meta{"block-commit-style", shellTools}, blockCommitStyle},
 	{meta{"block-agent-push", shellTools}, blockAgentPush},
 	{meta{"block-gh-write", shellTools}, blockGhWrite},
+	{meta{"block-gh-short-sha", shellTools}, blockGhShortSHA},
 	{meta{"block-smart-punct", append(slices.Clone(shellTools), fileTools...)}, blockSmartPunct},
 	{meta{"block-git-config-edit", append(slices.Clone(shellTools), fileTools...)}, blockGitConfigEdit},
 	{meta{"block-hook-bypass", append(slices.Clone(shellTools), fileTools...)}, blockHookBypass},
