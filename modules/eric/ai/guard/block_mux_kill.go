@@ -26,7 +26,7 @@ func blockMuxKill(h *hook) decision {
 	// kill $(pgrep tmux) and pgrep tmux | xargs kill reach the server through its pids
 	pids := h.anyCall(func(c shell.Call) bool { return (c.Program() == "pgrep" || c.Program() == "pidof") && killsMux(c) })
 	if (pids && h.runs("kill")) || h.anyCall(killsMuxCall) {
-		return deny("Agents never kill sessions, close tabs or panes, or stop the server on the user's tmux or rex. Label what you create eric-agent-scratch-<name> (rex new eric-agent-scratch-x, rex split --label eric-agent-scratch-x) and close it by that label, run your own server (tmux -L <name>), or tell the user what to close.")
+		return deny("Agents never kill sessions, close tabs or panes, or stop the server on the user's tmux or rex. Label what you create eric-agent-scratch-<name> (rex new eric-agent-scratch-x, rex split --label eric-agent-scratch-x) and close it by that label, run your own server (tmux -L <name>, or rex -S <its socket>), or tell the user what to close.")
 	}
 	return decision{}
 }
@@ -40,7 +40,7 @@ func killsMuxCall(c shell.Call) bool {
 	case "tmux":
 		return !tmuxPrivate(c.Argv) && (slices.ContainsFunc(a, tmuxKill.MatchString) || respawnKills(a))
 	case "rex":
-		return rexKills(a)
+		return rexKills(c)
 	case "pkill", "killall":
 		return killsMux(c)
 	// scratch rm kills the tmux and rex sessions in the folder it trashes
@@ -51,10 +51,19 @@ func killsMuxCall(c shell.Call) bool {
 }
 
 // rexKills reports a rex call that kills a session, closes a tab or pane, or stops the server.
-// a server named by a socket path stays the agent's, unless it is the user's own socket
-func rexKills(a []string) bool {
-	p := shell.ParseArgs("rex", a)
-	if server, m := p.Value("-S", "--server"); m == cli.Yes && rexPrivateServer(server) {
+// a server named by a socket path stays the agent's, unless it is the user's own socket.
+// without -S, a REX_SERVER set on the call names the server
+func rexKills(c shell.Call) bool {
+	p := shell.ParseArgs("rex", c.Args())
+	server, m := p.Value("-S", "--server")
+	if m == cli.No {
+		for _, kv := range c.Env {
+			if v, ok := strings.CutPrefix(kv, "REX_SERVER="); ok {
+				server, m = v, cli.Yes
+			}
+		}
+	}
+	if m == cli.Yes && rexPrivateServer(server) {
 		return false
 	}
 	words := p.Operands

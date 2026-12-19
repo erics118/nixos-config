@@ -28,11 +28,13 @@ const maxLoopValues = 16
 type shellVar struct {
 	value string
 	known bool
-	// maybeEmpty marks a var a conditional branch set to a known literal, so it is either that literal
-	// (the branch ran) or empty (it did not). treated as unknown everywhere except a redirect target,
-	// which is checked under both the literal and the empty value
-	maybeEmpty bool
-	exported   bool
+	// either marks a var that holds value (when known) on some paths and alt (when altKnown) on others, such as one
+	// set only after cd x &&, or from ${y:-v}. a call that reads it is walked once for each, and a redirect target
+	// is checked under both
+	either   bool
+	alt      string
+	altKnown bool
+	exported bool
 	// slashFree marks a loop variable over plain words with no /, glob, or .., whose value is unknown but never
 	// moves a file name out of its folder
 	slashFree bool
@@ -58,6 +60,8 @@ type state struct {
 	shadowAll bool
 	// ifs marks a changed IFS, which splits an unquoted expansion where the walk does not
 	ifs bool
+	// pins fixes each expansion of the call being walked to one of the values it may hold
+	pins map[*syntax.ParamExp]shellVar
 }
 
 func newState(dir string) *state {
@@ -73,6 +77,7 @@ func (s *state) clone() *state {
 	c.vars = maps.Clone(s.vars)
 	c.funcs = maps.Clone(s.funcs)
 	c.shadowed = maps.Clone(s.shadowed)
+	c.pins = maps.Clone(s.pins)
 	return &c
 }
 
@@ -118,15 +123,8 @@ func (s *state) merge(branch *state) {
 	s.cdpath = slices.Compact(slices.Sorted(slices.Values(slices.Concat(s.cdpath, branch.cdpath))))
 	for k, v := range branch.vars {
 		// a var only the branch set, even to an unknown value, no longer reads from the guard's environment
-		if old, set := s.vars[k]; set && old == v {
-			continue
-		}
-		// a branch set this to a known literal where the base had no known value, or the same literal it was
-		// already maybe-set to: it is that literal (branch ran) or empty (it did not), so keep both
-		if v.known && !v.maybeEmpty && (!s.vars[k].known || (s.vars[k].maybeEmpty && s.vars[k].value == v.value)) {
-			s.vars[k] = shellVar{value: v.value, known: true, maybeEmpty: true, exported: v.exported}
-		} else {
-			s.vars[k] = shellVar{exported: v.exported}
+		if old, set := s.vars[k]; !set || old != v {
+			s.vars[k] = joined(k, old, set, v)
 		}
 	}
 	for k, v := range s.vars {
@@ -138,6 +136,32 @@ func (s *state) merge(branch *state) {
 	maps.Copy(s.shadowed, branch.shadowed)
 	s.shadowAll = s.shadowAll || branch.shadowAll
 	s.ifs = s.ifs || branch.ifs
+}
+
+// joined is k after a branch that may have set it to v, where it held old, or was unset when set is false.
+// a known literal over one value is either of the two
+func joined(k string, old shellVar, set bool, v shellVar) shellVar {
+	switch {
+	case !v.known || v.either:
+	case set && old.mayHold(v.value):
+		old.exported = v.exported
+		return old
+	case !set:
+		return shellVar{value: v.value, known: true, either: true, alt: os.Getenv(k), altKnown: true, exported: v.exported}
+	case !old.either:
+		return shellVar{value: v.value, known: true, either: true, alt: old.value, altKnown: old.known, exported: v.exported}
+	}
+	return shellVar{exported: v.exported}
+}
+
+// mayHold reports a var that holds x on some path
+func (v shellVar) mayHold(x string) bool {
+	return (v.known && v.value == x) || (v.either && v.altKnown && v.alt == x)
+}
+
+// scratch reports a var that is a fresh scratch folder or empty. an empty one only makes a write fail
+func (v shellVar) scratch() bool {
+	return v.either && v.known && v.altKnown && v.alt == "" && filepath.Base(v.value) == ScratchMark
 }
 
 func (s *state) setDir(d string) {
@@ -304,6 +328,12 @@ func (s *state) assign(a *syntax.Assign, export bool) {
 	v := shellVar{exported: old.exported || export}
 	if !a.Append && a.Index == nil && a.Array == nil {
 		v.value, v.known = s.literal(a.Value)
+		if !v.known {
+			if e, ok := s.eitherWord(a.Value); ok {
+				e.exported = v.exported
+				v = e
+			}
+		}
 	}
 	s.vars[name] = v
 	switch name {
@@ -618,14 +648,36 @@ func (s *state) redirs(rs []*syntax.Redirect, top bool) []Redir {
 }
 
 func (w *walker) call(ce *syntax.CallExpr, rs []*syntax.Redirect, st *state, depth int) error {
+	// the call runs under one of its worlds, so the shell after it is any of theirs
+	if worlds := st.worlds(ce); worlds != nil {
+		var out *state
+		for _, world := range worlds {
+			if err := w.call(ce, rs, world, depth); err != nil {
+				return err
+			}
+			world.pins = st.pins
+			if out == nil {
+				out = world
+			} else {
+				out.merge(world)
+			}
+		}
+		*st = *out
+		return nil
+	}
 	w.visited[ce] = true
 	top := w.spans && depth == 0
 	c := st.newCall(rs, top)
 	w.ids++
 	c.id, c.after = w.ids, slices.Clone(st.after)
 	c.Env = st.env(ce.Assigns)
+	// the program is the first word that expands to something
+	var name *syntax.Word
 	for _, a := range ce.Args {
 		words := st.fields(a)
+		if name == nil && len(words) > 0 {
+			name = a
+		}
 		c.Argv = append(c.Argv, words...)
 		for range words {
 			c.dyn = append(c.dyn, st.dynamic(a))
@@ -634,14 +686,17 @@ func (w *walker) call(ce *syntax.CallExpr, rs []*syntax.Redirect, st *state, dep
 			}
 		}
 	}
-	if len(ce.Args) > 0 && st.opaque(ce.Args[0]) {
-		c.Hidden = hiddenName
+	if name != nil {
+		if why := st.opaque(name); why != "" {
+			c.Hidden = hiddenName
+			c.Detail = fmt.Sprintf("The unknown name is `%s`: %s.", written(name), why)
+		}
 	}
 	if runsZshCode(ce) {
 		c.Hidden = hiddenZsh
 	}
 	out := callsOf(c)
-	if len(ce.Args) > 0 && (st.shadowAll || st.shadowed[At(c.Argv, 0)] || st.shadowed[At(out[len(out)-1].Argv, 0)]) {
+	if len(c.Argv) > 0 && (st.shadowAll || st.shadowed[At(c.Argv, 0)] || st.shadowed[At(out[len(out)-1].Argv, 0)]) {
 		out[len(out)-1].Hidden = hiddenShadow
 	}
 	w.calls = append(w.calls, out...)
@@ -660,7 +715,7 @@ func (w *walker) call(ce *syntax.CallExpr, rs []*syntax.Redirect, st *state, dep
 			return err
 		}
 	}
-	if len(ce.Args) == 0 {
+	if len(c.Argv) == 0 {
 		for _, a := range ce.Assigns {
 			st.assign(a, false)
 		}
@@ -841,14 +896,14 @@ func (s *state) env(assigns []*syntax.Assign) []string {
 }
 
 // fields is the words w expands to. bash splits an unquoted known value on whitespace, so "rm f" in $x is two words.
-// zsh does not, but checking the split form covers both shells
+// zsh does not, but checking the split form covers both shells. both drop an unquoted expansion that is empty
 func (s *state) fields(w *syntax.Word) []string {
 	if s.ifs && unquotedExpansion(w) {
 		return []string{Unknown}
 	}
 	if len(w.Parts) == 1 {
 		if p, ok := w.Parts[0].(*syntax.ParamExp); ok {
-			if v, known := s.value(p); known && strings.ContainsAny(v, " \t\n") {
+			if v, known := s.value(p); known {
 				return strings.Fields(v)
 			}
 		}
@@ -898,6 +953,9 @@ func plainParam(p *syntax.ParamExp) bool {
 }
 
 func (s *state) value(p *syntax.ParamExp) (string, bool) {
+	if v, ok := s.pins[p]; ok {
+		return v.value, v.known
+	}
 	// ${d:?} and ${d?} expand to $d whenever they expand at all, so a known non-empty d stands in for them
 	if p.Exp != nil && strings.Contains(p.Exp.Op.String(), "?") {
 		bare := *p
@@ -907,6 +965,14 @@ func (s *state) value(p *syntax.ParamExp) (string, bool) {
 		}
 		return "", false
 	}
+	if bare, ok := withDefault(p); ok {
+		v, known := s.value(bare)
+		word, wordKnown := s.literal(p.Exp.Word)
+		if !known || !wordKnown {
+			return "", false
+		}
+		return expandOp(p.Exp.Op, v, word)
+	}
 	if !plainParam(p) {
 		return "", false
 	}
@@ -915,13 +981,177 @@ func (s *state) value(p *syntax.ParamExp) (string, bool) {
 	if !set && p.Param.Value == "PWD" && s.Dir != "" {
 		return s.Dir, true
 	}
-	// a maybeEmpty var reads as unknown everywhere this renders: command names and cd targets then stay
-	// opaque. only a redirect target resolves it, through maybeWord, which also checks the empty value
-	// a fresh scratch folder keeps its path, since an empty one only makes a write fail
-	if v.maybeEmpty && filepath.Base(v.value) != ScratchMark {
+	// an either var reads as unknown unless a pin picks its value. a redirect target resolves it through maybeWord
+	if v.either && !v.scratch() {
 		return "", false
 	}
 	return v.value, v.known
+}
+
+// withDefault is ${x-v}, ${x:-v}, ${x=v}, ${x:=v}, ${x+v}, or ${x:+v} as $x, when it has no other operator
+func withDefault(p *syntax.ParamExp) (*syntax.ParamExp, bool) {
+	if p.Exp == nil {
+		return nil, false
+	}
+	switch p.Exp.Op {
+	case syntax.DefaultUnset, syntax.DefaultUnsetOrNull, syntax.AssignUnset, syntax.AssignUnsetOrNull,
+		syntax.AlternateUnset, syntax.AlternateUnsetOrNull:
+	default:
+		return nil, false
+	}
+	bare := *p
+	bare.Exp = nil
+	return &bare, plainParam(&bare)
+}
+
+// expandOp is ${x op word} where x holds v. an empty v may be unset, which only the forms with a colon ignore
+func expandOp(op syntax.ParExpOperator, v, word string) (string, bool) {
+	switch op {
+	case syntax.DefaultUnsetOrNull, syntax.AssignUnsetOrNull:
+		if v == "" {
+			return word, true
+		}
+		return v, true
+	case syntax.AlternateUnsetOrNull:
+		if v == "" {
+			return "", true
+		}
+		return word, true
+	}
+	if v == "" {
+		return "", false
+	}
+	if op == syntax.AlternateUnset {
+		return word, true
+	}
+	return v, true
+}
+
+// either is the two values p may hold, when the walk knows it holds one of two but not which.
+// an unknown value is a shellVar that is not known
+func (s *state) either(p *syntax.ParamExp) (shellVar, shellVar, bool) {
+	if _, ok := s.pins[p]; ok {
+		return shellVar{}, shellVar{}, false
+	}
+	if plainParam(p) {
+		v := s.vars[p.Param.Value]
+		if !v.either || v.scratch() {
+			return shellVar{}, shellVar{}, false
+		}
+		return shellVar{value: v.value, known: v.known}, shellVar{value: v.alt, known: v.altKnown}, true
+	}
+	bare, ok := withDefault(p)
+	if !ok {
+		return shellVar{}, shellVar{}, false
+	}
+	word, wordKnown := s.literal(p.Exp.Word)
+	if _, known := s.value(p); known || !wordKnown {
+		return shellVar{}, shellVar{}, false
+	}
+	if a, b, ok := s.either(bare); ok && a.known && b.known {
+		var out [2]shellVar
+		out[0].value, out[0].known = expandOp(p.Exp.Op, a.value, word)
+		out[1].value, out[1].known = expandOp(p.Exp.Op, b.value, word)
+		return out[0], out[1], out[0].known || out[1].known
+	}
+	// x is unknown: empty or unset gives word, or nothing after +, and any other value gives itself, or word after +
+	if p.Exp.Op == syntax.AlternateUnset || p.Exp.Op == syntax.AlternateUnsetOrNull {
+		return shellVar{value: word, known: true}, shellVar{known: true}, true
+	}
+	return shellVar{value: word, known: true}, shellVar{}, true
+}
+
+// fork is the expansions in a call that hold one of two values, a or b. every read of one var shares a fork
+type fork struct {
+	nodes []*syntax.ParamExp
+	a, b  shellVar
+}
+
+// forks lists the forks in nodes. a substitution's commands are calls of their own, with forks of their own
+func (s *state) forks(nodes ...syntax.Node) []fork {
+	var out []fork
+	byVar := map[string]int{}
+	for _, n := range nodes {
+		syntax.Walk(n, func(n syntax.Node) bool {
+			switch n := n.(type) {
+			case *syntax.CmdSubst, *syntax.ProcSubst, *syntax.ArithmExp:
+				return false
+			case *syntax.ParamExp:
+				a, b, ok := s.either(n)
+				if !ok {
+					return true
+				}
+				if plainParam(n) {
+					if i, seen := byVar[n.Param.Value]; seen {
+						out[i].nodes = append(out[i].nodes, n)
+						return false
+					}
+					byVar[n.Param.Value] = len(out)
+				}
+				out = append(out, fork{nodes: []*syntax.ParamExp{n}, a: a, b: b})
+				return false
+			}
+			return true
+		})
+	}
+	return out
+}
+
+// pinned is s with each expansion of f fixed to v
+func (s *state) pinned(f fork, v shellVar) *state {
+	c := s.clone()
+	if c.pins == nil {
+		c.pins = map[*syntax.ParamExp]shellVar{}
+	}
+	for _, n := range f.nodes {
+		c.pins[n] = v
+	}
+	return c
+}
+
+// worlds is a state for each mix of values the call's forks may take, or nil when it has none or too many to walk.
+// a call of only assignments sets each var to both values through eitherWord instead
+func (s *state) worlds(ce *syntax.CallExpr) []*state {
+	if len(ce.Args) == 0 {
+		return nil
+	}
+	var nodes []syntax.Node
+	for _, a := range ce.Assigns {
+		nodes = append(nodes, a)
+	}
+	for _, a := range ce.Args {
+		nodes = append(nodes, a)
+	}
+	fs := s.forks(nodes...)
+	if len(fs) == 0 || 1<<len(fs) > maxLoopValues {
+		return nil
+	}
+	out := []*state{s}
+	for _, f := range fs {
+		var next []*state
+		for _, w := range out {
+			next = append(next, w.pinned(f, f.a), w.pinned(f, f.b))
+		}
+		out = next
+	}
+	return out
+}
+
+// eitherWord is w as a var that holds one of two values, when w has a single fork
+func (s *state) eitherWord(w *syntax.Word) (shellVar, bool) {
+	fs := s.forks(w)
+	if len(fs) != 1 {
+		return shellVar{}, false
+	}
+	v, known := s.pinned(fs[0], fs[0].a).literal(w)
+	alt, altKnown := s.pinned(fs[0], fs[0].b).literal(w)
+	if !known {
+		v, known, alt, altKnown = alt, altKnown, v, known
+	}
+	if !known || (altKnown && alt == v) {
+		return shellVar{value: v, known: known}, known
+	}
+	return shellVar{value: v, known: true, either: true, alt: alt, altKnown: altKnown}, true
 }
 
 var (
@@ -953,29 +1183,23 @@ func (s *state) word(w *syntax.Word) string {
 	return out
 }
 
-// maybeWord renders w for a redirect target. a maybeEmpty var takes its literal (the cd-succeeded world)
-// in the returned word, so the write resolves, and its empty value (the cd-failed world) in alt, which a
-// write check resolves too. alt is "" when no maybeEmpty var changes w, or when the empty world is itself empty
+// maybeWord renders w for a redirect target. each either var takes its value in the returned word, and its alt
+// in alt, which a write check resolves too. alt is "" when no either var changes w, or when that render is empty
 func (s *state) maybeWord(w *syntax.Word) (string, string) {
+	one, other := s.clone(), s.clone()
 	has := false
-	for _, v := range s.vars {
-		if v.maybeEmpty {
+	for k, v := range s.vars {
+		if v.either {
 			has = true
-			break
+			one.vars[k] = shellVar{value: v.value, known: v.known, exported: v.exported}
+			other.vars[k] = shellVar{value: v.alt, known: v.altKnown, exported: v.exported}
 		}
 	}
 	if !has {
 		return s.word(w), ""
 	}
-	lit, empty := s.clone(), s.clone()
-	for k, v := range s.vars {
-		if v.maybeEmpty {
-			lit.vars[k] = shellVar{value: v.value, known: true, exported: v.exported}
-			empty.vars[k] = shellVar{known: true, exported: v.exported}
-		}
-	}
-	word := lit.word(w)
-	if alt := empty.word(w); alt != word {
+	word := one.word(w)
+	if alt := other.word(w); alt != word {
 		return word, alt
 	}
 	return word, ""
@@ -1217,10 +1441,13 @@ func (s *state) dynamic(w *syntax.Word) bool {
 
 var globChars = regexp.MustCompile(`[*?[{]`)
 
-// opaque reports a command name the guard cannot read: one built from an unknown variable, a substitution,
-// a glob or brace, or an escape in $'...'. $HOME and $PWD at the start still name a known directory
-func (s *state) opaque(w *syntax.Word) bool {
-	return (s.ifs && unquotedExpansion(w)) || s.opaqueParts(w.Parts)
+// opaque says why the guard cannot read a command name, or is "" when it can: the name is built from an unknown
+// variable, a substitution, a glob or brace, or an escape in $'...'. $HOME and $PWD at the start still name a known directory
+func (s *state) opaque(w *syntax.Word) string {
+	if s.ifs && unquotedExpansion(w) {
+		return "IFS was changed, which splits it"
+	}
+	return s.opaqueParts(w.Parts)
 }
 
 // unquotedExpansion reports a word with a $var or $(...) outside quotes, which a changed IFS splits
@@ -1234,20 +1461,20 @@ func unquotedExpansion(w *syntax.Word) bool {
 	})
 }
 
-func (s *state) opaqueParts(parts []syntax.WordPart) bool {
+func (s *state) opaqueParts(parts []syntax.WordPart) string {
 	for i, p := range parts {
 		switch p := p.(type) {
 		case *syntax.Lit:
 			if v := p.Value; v != "[" && v != "[[" && globChars.MatchString(v) {
-				return true
+				return "it has a glob or a brace"
 			}
 		case *syntax.SglQuoted:
 			if p.Dollar && strings.Contains(p.Value, `\`) {
-				return true
+				return `it has an escape in $'...'`
 			}
 		case *syntax.DblQuoted:
-			if s.opaqueParts(p.Parts) {
-				return true
+			if why := s.opaqueParts(p.Parts); why != "" {
+				return why
 			}
 		case *syntax.ParamExp:
 			if _, ok := s.value(p); ok {
@@ -1256,10 +1483,48 @@ func (s *state) opaqueParts(parts []syntax.WordPart) bool {
 			if i == 0 && p.Param != nil && (p.Param.Value == "HOME" || p.Param.Value == "PWD") && plainParam(p) {
 				continue
 			}
-			return true
+			return s.unknownParam(p)
+		case *syntax.CmdSubst:
+			return "it comes from the output of $(...)"
 		default:
-			return true
+			return "it comes from an expansion the guard does not evaluate"
 		}
 	}
-	return false
+	return ""
+}
+
+// written is w as the command spells it, cut to a readable length
+func written(w *syntax.Word) string {
+	var b strings.Builder
+	syntax.NewPrinter().Print(&b, w)
+	if s := b.String(); len(s) > 60 {
+		return s[:60] + "..."
+	}
+	return b.String()
+}
+
+// unknownParam says why the walk has no value for p
+func (s *state) unknownParam(p *syntax.ParamExp) string {
+	if p.Param == nil {
+		return "it comes from an expansion the guard does not evaluate"
+	}
+	name := "$" + p.Param.Value
+	v, set := s.vars[p.Param.Value]
+	if pin, ok := s.pins[p]; ok && plainParam(p) {
+		v, set = pin, true
+	}
+	switch {
+	case !set && p.Param.Value == "PWD":
+		return "the guard cannot tell the directory here"
+	case !varName.MatchString(p.Param.Value):
+		return name + " is an argument or special parameter, which the guard does not track"
+	case !set:
+		return name + " is not set in this command, and each Bash call is a new shell"
+	case v.either:
+		return name + " holds one of two values here, such as when it is set after cd x &&, " +
+			"and the command reads too many such values to check each"
+	case !v.known:
+		return name + " holds a value the guard cannot read, such as $(...) output or what eval, source, read, or a loop set"
+	}
+	return "it comes from an expansion the guard does not evaluate"
 }

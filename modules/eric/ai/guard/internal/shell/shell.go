@@ -45,6 +45,8 @@ type Call struct {
 	Pipe int
 	// Hidden says why the guard cannot see what this call runs, such as a name from $(...) or a script read from a pipe
 	Hidden string
+	// Detail names the word behind Hidden and why the guard cannot read it, when the walk knows
+	Detail string
 	// Spans is each argv word's byte range in the command, for a top-level call whose words are as written
 	Spans [][2]int
 	// git is the call resolved against the git spec, which Parse stores once aliases are expanded
@@ -117,8 +119,8 @@ func OnlyUnclear(hidden string) bool {
 type Redir struct {
 	Op   syntax.RedirOperator
 	Word string
-	// Alt is the target rendered with maybeEmpty vars empty (the cd-failed world), when that differs from
-	// word. a write check resolves it too, so an empty expansion that lands on a protected path is caught
+	// Alt is the target rendered with each var that holds one of two values taking its other one, such as empty
+	// after a failed cd, when that differs from word. a write check resolves it too
 	Alt string
 	// SafeName marks a word whose expansions after its last literal / never hold a / or make .., so its file stays
 	// in the folder the literal part names

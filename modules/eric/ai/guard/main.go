@@ -158,7 +158,7 @@ func checkOnce(h *hook, checks []preCheck) decision {
 		if i := slices.IndexFunc(h.calls, func(c shell.Call) bool {
 			return c.Hidden != "" && (!shell.OnlyUnclear(c.Hidden) || h.risky())
 		}); i >= 0 {
-			return deny(h.calls[i].Hidden)
+			return deny(strings.TrimSpace(h.calls[i].Hidden + " " + h.calls[i].Detail))
 		}
 	}
 	var out decision

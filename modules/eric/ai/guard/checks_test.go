@@ -1236,8 +1236,14 @@ var cases = map[string][]group{
 			"rsync --dele src/ dst/", "rsync --remove a b",
 			// --partial and --backup are flags that also start --partial-dir and --backup-dir
 			"rsync -a --partial --delete src/ dst/", "rsync -a --backup --delete src/ dst/"}},
-		// a var set on an && right side stays opaque as a command name: the cd-failed world runs a different program
-		{want: "deny", reason: "which program this command runs", cmds: []string{`cd sub && c=ls; $c -la .git/`}},
+		// a var set on an && right side is its value or empty, and the call is checked under both:
+		// empty makes the next word the program
+		{want: "allow", cmds: []string{`cd sub && c=ls; $c -la .git/`, `cd sub && c=ls; $c f; git status`,
+			"x=${y:-ls}; $x f"}},
+		{want: "deny", reason: "Agents never run rm", cmds: []string{`cd sub && c=echo; $c rm -rf x`, "x=; $x rm f",
+			"x=${y:-rm}; $x f", "x=${y:+rm}; $x f", "${y:-rm} f", "${y-rm} f"}},
+		// y may hold anything, which the hidden-name check denies first
+		{want: "deny", cmds: []string{"x=${y:=rm}; $x f"}},
 		{want: "allow", cmds: []string{"find . -name x", "rsync -a src/ dst/", "rsync -an --exclude x src/ dst/"}},
 		{want: "allow", cmds: []string{"trash f", "git rm f", "echo rm", "watch -n 1 ls", "chronic ls", "[ -f x ] && echo y",
 			`"$HOME/bin/tool" x`, "f() { echo; }; f"}},
@@ -1284,6 +1290,12 @@ var cases = map[string][]group{
 			"rex block inspect block:1", "rex capture -b block:1", "rex kill eric-agent-scratch-popup", "rex kill eric-agent-scratch-a eric-agent-scratch-b",
 			"rex session kill eric-agent-scratch-x", `rex block close -s "$REX_SESSION" eric-agent-scratch-codex`, "rex window close eric-agent-scratch-w",
 			"rex api ls", "rex api call session.list", `rex do -e 'return rex.call("session.list")'`}},
+		// a REX_SERVER set on the call names the server as -S does
+		{want: "allow", cmds: []string{"REX_SERVER=unix:///Users/eric/nixos-config/.eric/scratch/x/s1.sock rex server stop",
+			"env REX_SERVER=/tmp/agent.sock rex kill x"}},
+		{want: "deny", cmds: []string{`REX_SERVER="$HOME/Library/Application Support/rex/server.sock" rex server stop`,
+			"REX_SERVER='unix:///Users/eric/Library/Application%20Support/rex/server.sock' rex server stop",
+			"REX_SERVER=narwhal rex server stop", "REX_SERVER=/tmp/agent.sock rex -S narwhal kill x"}},
 	},
 	"warn-nix-shell-installed": {
 		// the fixture's uname stub is on this PATH, so fetching uname through nix shell is wasted

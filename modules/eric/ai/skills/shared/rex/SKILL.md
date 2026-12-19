@@ -31,6 +31,11 @@ own pane.
   your own
 - Make test sessions and panes as `eric-agent-scratch-<name>`, and close them by that name when
   done. The guard blocks closing anything else
+- To test a server restart, run your own server in the background with `REX_SERVER` set to its
+  socket: `env REX_SERVER=unix://<scratch>/s.sock rex server run --listen unix://<scratch>/s.sock
+  --state-dir <scratch>/state --config <scratch>/init.lua`. Its panes inherit `REX_SERVER`, and
+  without it their hooks reach the user's server. Address it as
+  `rex --autostart=false -S unix://<scratch>/s.sock ...`, `server stop` included
 
 When a command here fails, or the job needs more (moving or resizing panes, `init.lua`, keys, port
 forwarding, copying files, controlling the app), read `rex COMMAND --help`. For the full guide, save
