@@ -646,11 +646,11 @@
     "rexume-src": {
       "flake": false,
       "locked": {
-        "lastModified": 1794883792,
-        "narHash": "sha256-+DJKlkN/GbcIbXAJvg7Z2huUKK3P8RmmeSHBo8Il7qo=",
+        "lastModified": 1797644871,
+        "narHash": "sha256-dST08y9dAeML9ceYNcPDH+b3TiQONAC9fBECu88jgyw=",
         "owner": "erics118",
         "repo": "rexume",
-        "rev": "b1a86a282765b2293bd945f3faee99143895d5ca",
+        "rev": "757b36c5ed119bb10811d6e5dc05921d6ff634ea",
         "type": "github"
       },
       "original": {
