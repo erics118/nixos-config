@@ -684,8 +684,10 @@ rex.action({
     end,
 })
 
--- rex resumes no program. rexume reopens agent conversations instead
+-- rex resumes no agent. rexume reopens agent conversations instead
 -- rex.set is missing in server preview.21
 if rex.set then
     rex.set("resume.defaults", false)
+    -- mdd reports its own resume command with an absolute path, and only views files
+    rex.set("resume.trust.mdd", { command = { "mdd", rex.match.under("/") } })
 end
