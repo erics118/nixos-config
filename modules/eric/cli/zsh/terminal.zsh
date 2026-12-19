@@ -75,7 +75,7 @@ chpwd_osc7
 # the prompt's OSC 133 A drops the spinner, ctrl-c (130) leaves no mark, and the next command clears a mark.
 # interactive programs, and agents that report their own status, are skipped
 zmodload zsh/zselect
-_status_skip=(nvim vim vi ssh mosh lazygit claude codex pi yazi y less man htop btop top tmux t rtmux rext fzf)
+_status_skip=(nvim vim vi ssh mosh lazygit claude codex pi yazi y less man mdd htop btop top tmux t rtmux rext fzf)
 # words before the program, which the program name skips along with their options and X=y assignments
 _status_prefix=(noglob nocorrect command builtin exec sudo time env nohup)
 _status_send() {
