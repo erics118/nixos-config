@@ -20,4 +20,4 @@ Summarize the current changes so I can glance before committing or opening a PR.
      - The new side is `<file>` in the working tree for working-tree changes or a single ref. For `A..B` or `A...B`, feed it with `<(git show B:<file>)` in place of `<file>`.
      - For a renamed file, use the old path on the base side.
      - If `git show` fails, report that. Never report the file as clean.
-4. Do NOT commit, stage, or modify anything. Read-only summary.
+4. Change no files, and stage or commit nothing. Read-only summary.

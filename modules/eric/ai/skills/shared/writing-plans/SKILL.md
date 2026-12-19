@@ -29,7 +29,7 @@ Every task names its check: the command or observation that proves it done, with
 - Code with a test harness and a behavior you can specify: TDD per test-driven-development. The failing test is the first step.
 - Anything else (docs, config, infra, layout, glue, exploration): a build, a run, a rendered page, or a status read, whose expected output you state before the work.
 
-Each step is one action of 2-5 minutes.
+Each step is one action.
 
 Done when: every task has a deliverable and a check with an expected result, and no task exists only to set up another.
 

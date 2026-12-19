@@ -19,7 +19,7 @@ The argument names the conversation that failed. Read it in full, then its proje
    - Quote the actual request and the actual behavior
    - Trace to the earliest moment the process left the request. It is usually where the request was translated into an internal artifact (plan, script, spec, assumption) and something was lost
 
-   Done when: you can name the exact step where behavior diverged. Stop and wait until I agree it is the root.
+   Done when: you can name the exact step where behavior diverged. Show it with its evidence, and go on through steps 2 and 3, which change nothing. Before step 4, wait until I agree it is the root.
 
 2. **Find the instruction that should have fired.** Search the global AGENTS.md, the project instruction file, memory, and the skill bodies (not just their names) for a rule covering this case. A hit means the rule existed and did not change behavior. Weigh three options:
    - delete it, when it never changed behavior or caused the failure

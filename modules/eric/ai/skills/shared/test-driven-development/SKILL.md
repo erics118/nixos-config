@@ -7,7 +7,7 @@ description: Use when implementing a feature or fixing a bug in code with a test
 
 ## Iron law
 
-NO PRODUCTION CODE WITHOUT A FAILING TEST FIRST. If you wrote code before the test, delete it and start from the test. Delete means delete: not kept as reference, not adapted while writing the test.
+No production code without a failing test first. If you wrote code before the test, delete it and start from the test. Delete means delete: not kept as reference, not adapted while writing the test.
 
 If you did not watch the test fail, you do not know it tests the right thing. A test written after the code passes on the first run, which proves nothing.
 

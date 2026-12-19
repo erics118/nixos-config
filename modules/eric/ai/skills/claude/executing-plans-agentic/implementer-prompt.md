@@ -21,7 +21,7 @@ Before reporting, read your own diff: every requirement in the brief delivered, 
 
 Write your full report to <report path>: what you built, each check with its command and output (for a test, the failing run and the passing run), files changed, and any concerns.
 
-Reply with only, under 15 lines:
+Reply with only these lines:
 - Status: DONE | DONE_WITH_CONCERNS | BLOCKED | NEEDS_CONTEXT
 - Commits (short SHA and subject)
 - One-line check summary

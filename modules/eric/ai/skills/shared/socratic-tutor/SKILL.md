@@ -92,7 +92,7 @@ attempts:
 
 ## Teaching loop (repeat per subskill)
 
-- Ask ONE question at a time. End the message immediately after the question and wait for the
+- Ask one question at a time. End the message immediately after the question and wait for the
   answer. Do not add hints, example answers, or teaching content after it.
 - When the user asks their own questions instead of answering, they are still learning.
   - Answer each one and stop. Do not re-attach a pending question.

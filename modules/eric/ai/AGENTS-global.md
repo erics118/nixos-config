@@ -52,12 +52,12 @@ The Git and Execution policy rules win over every other rule.
 - When you truncate, summarize, or show a subset, say what was cut and how to get the rest
 - Write paths with `~`. I open files directly from the paths in a reply, so never tell me a
   command to open them. When I ask what to open, give the paths first
-- Never ever bring up timing: how long a step, command, or task takes. A deadline or exam time
+- Never bring up timing: how long a step, command, or task takes. A deadline or exam time
   still shapes every plan and recommendation
 - Answer every question I ask, including one sent while you work, in the message that ends
   your turn
-- Before answering, restate my question to yourself in one line and answer that question, not a
-  nearby one. If my question can be read two ways, say which reading you're answering
+- Answer the question I asked, not a nearby one. If my question can be read two ways, say which
+  reading you're answering
 - Only if needed, state what I need to answer, as the reply's last line, since that line becomes
   the Rex notification. Most replies have no such line
 - End a reply that reports work with a completion report. It uses these bold headers, in this

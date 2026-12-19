@@ -97,9 +97,10 @@ When asked to review what exists for a course:
   in the question itself, never only its number ("Thm 4.18", "(4.2)", "step 2")
 - In every teaching reply, refer to a result by its name or what it says ("the extreme value
   theorem: a continuous function on a compact set attains its max and min"). Never show its number
-- While the user works practice problems before an exam, every point where he gets stuck (a formula,
-  a definition, a trick, a step) goes into the list in the exam's README and onto the cheat sheet
-  right away, without waiting to be asked
+- While the user works practice problems before an exam, that work grants this edit: every point
+  where he gets stuck (a formula, a definition, a trick, a step) goes into the list in the exam's
+  README and onto the cheat sheet right away. Name each added line in the reply. Once he has
+  started copying the sheet, it is frozen: give the exact words and where they go instead
 - Questions from when he is first learning a topic don't go on
 
 ## Ready check

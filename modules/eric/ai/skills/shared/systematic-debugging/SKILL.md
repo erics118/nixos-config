@@ -7,7 +7,7 @@ description: Use when the user reports a bug, or a test, build, or nix eval fail
 
 ## Iron law
 
-NO FIX WITHOUT A ROOT CAUSE FIRST. A fix aimed at the symptom is a failure, even if it makes the error go away.
+No fix without a root cause first. A fix aimed at the symptom is a failure, even if it makes the error go away.
 
 This holds hardest exactly when it is tempting to skip: under time pressure, on an "obvious" one-liner, or after a previous fix did not stick.
 
