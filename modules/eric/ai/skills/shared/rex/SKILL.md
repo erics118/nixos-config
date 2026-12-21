@@ -12,6 +12,7 @@ own pane.
 | ------------------------------------- | ----------------------------------------------------------------------------- |
 | Open something beside the chat        | `rex split -b "$REX_BLOCK" --split=right --focus=false --json -- COMMAND`     |
 | Open it in a new tab                  | `rex window new NAME --focus=false --json -- COMMAND`                         |
+| Start a session in a folder           | `rex new NAME --cwd DIR --json`                                               |
 | List sessions, or panes               | `rex ls`, `rex block ls -s SESSION`                                           |
 | Read a pane                           | `rex capture -s SESSION -b PANE --trim`                                       |
 | Type into a pane                      | `rex send -s SESSION -b PANE 'text' && rex send-key -s SESSION -b PANE enter` |
@@ -21,7 +22,10 @@ own pane.
 
 - Commands act on your own session. A pane in another one needs `-s` too, even by its full ID, or it
   is "not found"
-- `split`, `run`, and `window new` print the new pane as `.block_ids[0]`
+- On another host, `$REX_BLOCK` is ignored, so name a session there with `-s`, and write paths as
+  that host has them. A `--cwd` folder that doesn't exist opens the home folder with no error
+- `split`, `run`, and `window new` print the new pane as `.block_ids[0]`. `rex new` prints it as
+  `.initial_windows[0].block_ids[0]`
 - New panes take the user's focus without `--focus=false`
 - A pane closes when its program ends. `--keep-open` leaves the output up, but the pane takes no
   more input. For something he may restart, such as a dev server, open a plain shell and type the
