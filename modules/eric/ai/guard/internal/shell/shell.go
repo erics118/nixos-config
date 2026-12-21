@@ -119,9 +119,9 @@ func OnlyUnclear(hidden string) bool {
 type Redir struct {
 	Op   syntax.RedirOperator
 	Word string
-	// Alt is the target rendered with each var that holds one of two values taking its other one, such as empty
-	// after a failed cd, when that differs from word. a write check resolves it too
-	Alt string
+	// Alts are the target's other renders, when a var in it holds one of two values, such as empty after a failed cd.
+	// a write check resolves them too
+	Alts []string
 	// SafeName marks a word whose expansions after its last literal / never hold a / or make .., so its file stays
 	// in the folder the literal part names
 	SafeName bool

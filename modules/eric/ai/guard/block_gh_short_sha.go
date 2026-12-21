@@ -27,9 +27,9 @@ func blockGhShortSHA(h *hook) decision {
 		if m == cli.No {
 			continue
 		}
-		// a value the shell fills in is judged by the git call that makes it
+		// a value the shell fills in is short when the command makes short hashes and no full one
 		literal := m == cli.Yes && !strings.ContainsAny(hash, "$`")
-		if (literal && !fullHash.MatchString(hash)) || (!literal && h.anyCall(makesShortHash)) {
+		if (literal && !fullHash.MatchString(hash)) || (!literal && h.anyCall(makesShortHash) && !h.anyCall(makesFullHash)) {
 			return deny(`gh run list --commit matches only the full commit hash, so a short one lists no runs. Pass --commit "$(git rev-parse <hash>)", without --short or %h.`)
 		}
 	}
@@ -41,4 +41,11 @@ func makesShortHash(c shell.Call) bool {
 	a := c.Args()
 	return c.Program() == "git" && (slices.Contains(a, "rev-parse") && slices.ContainsFunc(a, func(w string) bool { return strings.HasPrefix(w, "--short") }) ||
 		slices.ContainsFunc(a, func(w string) bool { return strings.Contains(w, "%h") }))
+}
+
+// git rev-parse with no long option, such as --short or --show-toplevel, and a %H format print a full hash
+func makesFullHash(c shell.Call) bool {
+	a := c.Args()
+	return c.Program() == "git" && (slices.Contains(a, "rev-parse") && !slices.ContainsFunc(a, func(w string) bool { return strings.HasPrefix(w, "--") }) ||
+		slices.ContainsFunc(a, func(w string) bool { return strings.Contains(w, "%H") }))
 }

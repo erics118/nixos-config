@@ -54,12 +54,12 @@ func (c Call) Streams() []string {
 	return out
 }
 
-// write redirects carry alt (the empty-var world), and tee's file operands do not
+// write redirects carry alts, and tee's file operands do not
 func (c Call) streams() []Target {
 	var out []Target
 	for _, r := range c.Redirs {
 		if slices.Contains(writeRedirs, r.Op) || (r.Op == syntax.DplOut && !fdNumber.MatchString(r.Word)) {
-			out = append(out, Target{Word: r.Word, Alt: r.Alt, SafeName: r.SafeName})
+			out = append(out, Target{Word: r.Word, Alts: r.Alts, SafeName: r.SafeName})
 		}
 	}
 	if c.Program() == "tee" {
@@ -72,8 +72,8 @@ func (c Call) streams() []Target {
 
 type Target struct {
 	Word string
-	// Alt is a redirect target's empty-var (cd-failed) rendering, checked alongside word, or "" when there is none
-	Alt string
+	// Alts is a redirect's Redir.Alts, checked alongside word, and nil for every other target
+	Alts []string
 	// SafeName is a redirect's Redir.SafeName, and false for every other target
 	SafeName bool
 	// Into lists the sources a copy writes into word under their own names, when word is a folder

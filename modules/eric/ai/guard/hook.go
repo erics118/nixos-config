@@ -220,8 +220,8 @@ func (h *hook) written() []write {
 			if len(c.Dirs()) == 0 && !absolute(t.Word) {
 				w.placement = fromCd
 			}
-			if t.Alt != "" {
-				w.paths = append(w.paths, h.paths(c, t.Alt)...)
+			for _, alt := range t.Alts {
+				w.paths = append(w.paths, h.paths(c, alt)...)
 			}
 			for _, p := range h.paths(c, t.Word) {
 				if len(t.Into) == 0 || !(t.Folder || workspace.IsDir(p) || strings.HasSuffix(t.Word, "/")) {

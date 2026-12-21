@@ -1058,7 +1058,9 @@ var cases = map[string][]group{
 			// a scratch directory resolves to a concrete path, so a .. escape out of it onto a tracked file is still caught
 			`D=$(~/.agents/bin/new-scratch.sh x); echo y > "$D/../../../tracked.txt"`,
 			// the cd-failed world of a conditionally-set var expands empty: "../${p}tracked.txt" becomes ../tracked.txt
-			`cd sub && p=safe; echo x > "../${p}tracked.txt"`}},
+			`cd sub && p=safe; echo x > "../${p}tracked.txt"`,
+			// two such vars are checked in every mix: a set and b empty is tracked.txt
+			`true && a=tracked; true && b=.bak; echo x > "$a.txt$b"`}},
 		{env: map[string]string{"HOME": "{repo}"}, want: "deny", cmds: []string{`echo x > "$HOME/tracked.txt"`, "echo x > ${HOME}/tracked.txt"}},
 		// a copy into a folder writes the source's name there, and these tools overwrite their destination too
 		{want: "deny", cmds: []string{"cp /tmp/x/tracked.txt .", "cp /tmp/x/tracked.txt ./", "cp -t . /tmp/x/tracked.txt",
@@ -1301,7 +1303,12 @@ var cases = map[string][]group{
 		// a full sha-1 or sha-256 hash, one the shell fills in, and no --commit at all
 		{want: "allow", cmds: []string{"gh run list --commit b23e2a2d6e5a1f0c4b3d2e1f0a9b8c7d6e5f4a3b", `gh run list --commit "$(git rev-parse HEAD)"`,
 			`gh run list --commit "$sha"`, "gh run list", "gh run list --commit " + strings.Repeat("ab", 32), "gh pr list --commit abc",
-			`git status --short && gh run list --commit "$(git rev-parse HEAD)"`}},
+			`git status --short && gh run list --commit "$(git rev-parse HEAD)"`,
+			// a short hash made for something else, beside the full one
+			`git rev-parse --short HEAD; gh run list --commit "$(git rev-parse HEAD)"`,
+			`git log -1 --format=%h; sha=$(git rev-parse HEAD); gh run list --commit "$sha"`,
+			`git log -1 --format=%h; gh run list --commit "$(git log -1 --format=%H)"`}},
+		{want: "deny", cmds: []string{`cd "$(git rev-parse --show-toplevel)"; gh run list --commit "$(git rev-parse --short HEAD)"`}},
 	},
 	"block-mux-kill": {
 		{want: "deny", cmds: []string{"tmux kill-server", "tmux kill-session -t main", "tmux killp -t 1", "TMUX_TMPDIR=/tmp/x tmux kill-server",
@@ -1431,7 +1438,9 @@ var cases = map[string][]group{
 		// so a redirect under it resolves instead of reading as a value the guard cannot know
 		{want: "allow", cmds: []string{`cd sub && d=inner; echo x > "$d/new.txt"`, `cd sub && out=note.txt; echo x > "$out"`,
 			// re-setting the same literal on a second conditional branch keeps it resolvable, not unknown
-			`cd sub && d=inner; cd sub && d=inner; echo x > "$d/new.txt"`}},
+			`cd sub && d=inner; cd sub && d=inner; echo x > "$d/new.txt"`,
+			// ${d:?} stops the command where d is empty, so only the literal is left
+			`cd sub && d=inner; echo x > "${d:?}/new.txt"`, `true && d=sub; cd -- "${d:?}" && echo x > new.txt`}},
 		// a loop over literal words is checked once for each of them
 		{want: "allow", cmds: []string{"for h in a b; do jq . in | tee l.txt > $h.json; done",
 			`for f in sub/a "sub/b"; do python3 x.py < "$f" > "$f.out"; done`, `for d in a b; do (cd $d && echo x > f); done`,

@@ -633,8 +633,8 @@ func (w *walker) inner(node syntax.Node, st *state, depth int) error {
 func (s *state) redirs(rs []*syntax.Redirect, top bool) []Redir {
 	var out []Redir
 	for _, r := range rs {
-		word, alt := s.maybeWord(r.Word)
-		rd := Redir{Op: r.Op, Word: word, Alt: alt, SafeName: s.safeName(r.Word)}
+		word, alts := s.maybeWord(r.Word)
+		rd := Redir{Op: r.Op, Word: word, Alts: alts, SafeName: s.safeName(r.Word)}
 		if r.Hdoc != nil {
 			h := s.word(r.Hdoc)
 			rd.hdoc = &h
@@ -1040,6 +1040,9 @@ func (s *state) either(p *syntax.ParamExp) (shellVar, shellVar, bool) {
 		}
 		return shellVar{value: v.value, known: v.known}, shellVar{value: v.alt, known: v.altKnown}, true
 	}
+	if p.Exp != nil && (p.Exp.Op == syntax.ErrorUnset || p.Exp.Op == syntax.ErrorUnsetOrNull) {
+		return s.eitherOrStop(p)
+	}
 	bare, ok := withDefault(p)
 	if !ok {
 		return shellVar{}, shellVar{}, false
@@ -1059,6 +1062,22 @@ func (s *state) either(p *syntax.ParamExp) (shellVar, shellVar, bool) {
 		return shellVar{value: word, known: true}, shellVar{known: true}, true
 	}
 	return shellVar{value: word, known: true}, shellVar{}, true
+}
+
+// eitherOrStop is either for ${x?} and ${x:?}. ${x:?} stops the command where x is empty, so x's other value takes its place
+func (s *state) eitherOrStop(p *syntax.ParamExp) (shellVar, shellVar, bool) {
+	bare := *p
+	bare.Exp = nil
+	a, b, ok := s.either(&bare)
+	if !ok || p.Exp.Op == syntax.ErrorUnset {
+		return a, b, ok
+	}
+	if a.known && a.value == "" {
+		a = b
+	} else if b.known && b.value == "" {
+		b = a
+	}
+	return a, b, a.known || b.known
 }
 
 // fork is the expansions in a call that hold one of two values, a or b. every read of one var shares a fork
@@ -1183,26 +1202,39 @@ func (s *state) word(w *syntax.Word) string {
 	return out
 }
 
-// maybeWord renders w for a redirect target. each either var takes its value in the returned word, and its alt
-// in alt, which a write check resolves too. alt is "" when no either var changes w, or when that render is empty
-func (s *state) maybeWord(w *syntax.Word) (string, string) {
-	one, other := s.clone(), s.clone()
-	has := false
-	for k, v := range s.vars {
-		if v.either {
-			has = true
-			one.vars[k] = shellVar{value: v.value, known: v.known, exported: v.exported}
-			other.vars[k] = shellVar{value: v.alt, known: v.altKnown, exported: v.exported}
+// maybeWord renders w for a redirect target once for each mix of values its either vars may hold. word gives each var
+// its value, and alts are the other renders that are not empty, which a write check resolves too
+func (s *state) maybeWord(w *syntax.Word) (word string, alts []string) {
+	if w == nil {
+		return "", nil
+	}
+	var names []string
+	syntax.Walk(w, func(n syntax.Node) bool {
+		if p, ok := n.(*syntax.ParamExp); ok && p.Param != nil && s.vars[p.Param.Value].either && !slices.Contains(names, p.Param.Value) {
+			names = append(names, p.Param.Value)
+		}
+		return true
+	})
+	if 1<<len(names) > maxLoopValues {
+		return Unknown, nil
+	}
+	for mix := range 1 << len(names) {
+		c := s.clone()
+		for i, k := range names {
+			v := s.vars[k]
+			c.vars[k] = shellVar{value: v.value, known: v.known, exported: v.exported}
+			if mix>>i&1 == 1 {
+				c.vars[k] = shellVar{value: v.alt, known: v.altKnown, exported: v.exported}
+			}
+		}
+		out := c.word(w)
+		if mix == 0 {
+			word = out
+		} else if out != "" && out != word && !slices.Contains(alts, out) {
+			alts = append(alts, out)
 		}
 	}
-	if !has {
-		return s.word(w), ""
-	}
-	word := one.word(w)
-	if alt := other.word(w); alt != word {
-		return word, alt
-	}
-	return word, ""
+	return word, alts
 }
 
 // safeName reports a word whose expansions after its last known / are all slash-free, read from the end back.
