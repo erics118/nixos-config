@@ -1124,6 +1124,29 @@ var cases = map[string][]group{
 		{dir: "jb", want: "allow", cmds: []string{"just switch", "just -fjustfile switch", "just --justfile=justfile switch"}},
 		{setup: func(f *fixture) { f.write("act/justfile", "deploy:\n    nh darwin switch\n") }, dir: "act", want: "ask", cmds: []string{"just deploy"}},
 	},
+	"ask-job-send": {
+		{want: "ask", cmds: []string{"jobctl submit drw technology", "jobctl submit --ready", "jobctl submit code drw technology 12345678",
+			"jobctl unsent 2026-10-25-nvidia", "jobctl apply https://x.co/1 --base canonical --submit", "jobctl apply https://x.co/1 --again",
+			"jobctl batch q.tsv --submit", "node src/cli.ts submit drw", "src/cli.ts unsent x", "node --no-warnings src/cli.ts batch q.tsv --submit",
+			"direnv exec . jobctl submit drw", "cd sub && jobctl submit drw | tail -1", `bash -c "jobctl submit drw"`,
+			"for f in drw imc; do jobctl submit $f; done", "echo drw | xargs jobctl submit",
+			`python3 -c "import os; os.system('jobctl submit drw')"`, `python3 -c "import subprocess as s; s.run(['jobctl', 'submit', 'drw'])"`,
+			`node -e "require('child_process').execSync('jobctl apply u --submit')"`,
+			// each of these still sends: code has no dry run, and a word that only looks like help is an argument
+			"jobctl submit --dry-run code drw 12345678", "jobctl submit -- --help", "jobctl apply u --extra --help --submit",
+			"jobctl submit --help; jobctl submit drw",
+			// jobctl's own options come before the subcommand
+			"jobctl --no-backup submit drw", "jobctl --no-backup unsent x", "jobctl --no-backup apply u --submit",
+			"jobctl --no-backup batch q.tsv --submit", "node src/cli.ts --no-backup submit drw"}},
+		// a subcommand the guard cannot see is the agent's to write out, not the user's to approve
+		{want: "deny", reason: "Write each jobctl command out in full", cmds: []string{`jobctl "$cmd" drw`, `j() { jobctl "$@"; }; j ab snapshot`,
+			`j() { direnv exec . jobctl "$@"; }; j ab snapshot -i | rg x`, `j() { jobctl "$@"; }; j submit drw`, `node src/cli.ts "$@"`}},
+		{want: "allow", cmds: []string{"jobctl submit --help", "jobctl submit -h", "jobctl submit code --help", "jobctl unsent --help",
+			"jobctl submit --dry-run drw", "jobctl submit drw --dry-run", "jobctl submit --ready --dry-run", "node src/cli.ts submit --help",
+			"jobctl apply https://x.co/1 --base canonical", "jobctl batch q.tsv", "jobctl ready drw", "jobctl find submit", "jobctl --help",
+			"rg -n 'jobctl submit' README.md", `git commit -m "say what jobctl submit does"`, "echo jobctl submit", "cat src/cli.ts",
+			"jobctl --no-backup track sent x --role y --date -", "jobctl --no-backup submit --help"}},
+	},
 	"block-sudo-probe": {
 		{env: map[string]string{"PATH": "{repo}/bin:{path}"}, want: "deny",
 			cmds: []string{"sudo -n true", "sudo --non-interactive true", "sudo -u root -n true", "sudo -nv"}},

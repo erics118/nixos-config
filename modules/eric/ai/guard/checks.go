@@ -40,6 +40,7 @@ var preChecks = []preCheck{
 	{meta{"ask-dangerous-git", shellTools}, askDangerousGit},
 	{meta{"ask-defaults-write", shellTools}, askDefaultsWrite},
 	{meta{"ask-system-switch", shellTools}, askSystemSwitch},
+	{meta{"ask-job-send", shellTools}, askJobSend},
 	{meta{"block-agent-commit", shellTools}, blockAgentCommit},
 	{meta{"block-commit-style", shellTools}, blockCommitStyle},
 	{meta{"block-agent-push", shellTools}, blockAgentPush},
