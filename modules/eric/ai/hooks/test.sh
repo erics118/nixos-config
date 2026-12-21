@@ -228,6 +228,45 @@ XDG_STATE_HOME=$mode_state expect_quiet agent-mode-repo-session-off agent-mode.s
 git init -q "$repo/plain"
 XDG_STATE_HOME=$mode_state expect_quiet agent-mode-other-repo agent-mode.sh "$(auto_in s2 "$repo/plain")"
 
+# chat-state.sh prints a session's state and its last message, cut to the line limit
+chat_state=$hooks/../skills/claude/managing-chats/scripts/chat-state.sh
+chat_home=$repo/chat-home
+mkdir -p "$repo/chat-bin" "$chat_home/.claude/projects/-w"
+cat >"$repo/chat-bin/claude" <<'EOF'
+#!/bin/sh
+echo '[{"name":"one","status":"idle","sessionId":"s1","cwd":"/w"},
+  {"name":"two","status":"busy","sessionId":"s2","cwd":"/w"},
+  {"name":"two","status":"idle","sessionId":"s3","cwd":"/w"}]'
+EOF
+chmod +x "$repo/chat-bin/claude"
+{
+  jq -nc '{type:"assistant",message:{content:[{type:"text",text:"old"}]}}'
+  jq -nc '{type:"assistant",message:{content:[{type:"text",text:"first\nsecond\nthird"}]}}'
+  jq -nc '{type:"assistant",isSidechain:true,message:{content:[{type:"text",text:"subagent"}]}}'
+  jq -nc '{type:"assistant",message:{content:[{type:"tool_use",name:"Bash"}]}}'
+  printf '{"type":"assistant","message":{"con'
+} >"$chat_home/.claude/projects/-w/s1.jsonl"
+chat_out=$(HOME=$chat_home PATH=$repo/chat-bin:$PATH "$chat_state" one 2)
+[ "$chat_out" = "state: idle
+cwd: /w
+transcript: $chat_home/.claude/projects/-w/s1.jsonl
+
+first
+second
+(first 2 of 3 lines, pass a larger LINES for the rest)" ] || {
+  printf 'FAIL chat-state printed: %s\n' "$chat_out"
+  exit 1
+}
+printf 'ok chat-state\n'
+# a name no session has, or more than one has, is an error
+for chat in none two; do
+  if HOME=$chat_home PATH=$repo/chat-bin:$PATH "$chat_state" "$chat" >/dev/null 2>&1; then
+    printf 'FAIL chat-state accepted the name %s\n' "$chat"
+    exit 1
+  fi
+  printf 'ok chat-state-%s\n' "$chat"
+done
+
 # prompt-timeout.sh denies every approval prompt and question box after the wait
 tested+=(prompt-timeout.sh)
 prompt_in() { jq -nc --arg t "$1" '{hook_event_name:"PermissionRequest",tool_name:$t,tool_input:{}}'; }

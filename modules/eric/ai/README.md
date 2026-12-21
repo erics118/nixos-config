@@ -41,8 +41,8 @@ also forbids `git push` and `gh pr` writes there.
 
 - `go test ./...` in `guard/` holds each check's cases in `guard/checks_test.go`, and fails when
   a check has none.
-- `hooks/test.sh` tests the hook scripts. It fails when a script that `claude/settings.json` runs
-  has no test.
+- `hooks/test.sh` tests the hook scripts, and `chat-state.sh` in the managing-chats skill. It fails
+  when a script that `claude/settings.json` runs has no test.
 - `consistency.sh` runs as the `agent-config` flake check, so `just check` and CI run it. It
   checks the hook wiring, such as that a missing guard blocks calls instead of allowing them.
 - CI's `ai-agent-tests` job in `.github/workflows/check.yml` runs `hooks/test.sh`.
