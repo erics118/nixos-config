@@ -45,7 +45,7 @@ jobs:
           ssh-private-key: ${{ secrets.PRIVATE_FLAKE_DEPLOY_KEY }}
 
       # the cache list and keys live in modules/features/base/nix-common.nix
-      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         with:
           extra_nix_config: |
             extra-substituters = https://cache.numtide.com
@@ -136,7 +136,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
 
       # go builds agent-guard and jq reads the hook decisions
       # the check cases run in the agent-guard package build, which flake-check does
