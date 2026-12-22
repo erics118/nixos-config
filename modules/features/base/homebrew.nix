@@ -55,7 +55,10 @@
         "cliclick"
       ];
 
-      casks = [ ];
+      casks = [
+        # not from nix: re-signing with eric-codesign breaks its vpn system extension
+        "sfm"
+      ];
 
       masApps = { };
     };
