@@ -48,6 +48,15 @@
               conditions = [ "[CONNECTED] == true" ];
               alerts = [ { type = "ntfy"; } ];
             }) (builtins.filter (t: t.port != null) config.homepageTiles)
+            # vpn clients reach this host here, so a stale dns record or a lost port forward fails this
+            ++ map (domain: {
+              name = domain;
+              group = "Infrastructure";
+              url = "tcp://${domain}:443";
+              interval = "1m";
+              conditions = [ "[CONNECTED] == true" ];
+              alerts = [ { type = "ntfy"; } ];
+            }) config.services.cloudflare-dyndns.domains
             ++ [
               {
                 name = "eriz.cc";
