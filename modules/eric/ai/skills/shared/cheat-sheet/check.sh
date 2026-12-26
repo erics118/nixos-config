@@ -9,11 +9,17 @@ set -euo pipefail
 
 found=0
 flag() {
-  local why=$1 pattern=$2 hits
+  local why=$1 pattern=$2 hits rc=0
   shift 2
-  # the number and file of each line whose text before any % matches
+  # the number and file of each line whose text before any % matches.
+  # rg -P, since macOS grep has no -P. exit 1 is no match, and anything else is an error
   hits=$(awk -v OFS=: '{ t = $0; gsub(/\\%/, "", t); sub(/%.*/, "", t); print FILENAME, FNR, t }' "$@" |
-    grep -P -- "^[^:]*:\d+:.*(?:$pattern)" | cut -c1-200) || return 0
+    rg --no-config -P -- "^[^:]*:\d+:.*(?:$pattern)" | cut -c1-200) || rc=$?
+  ((rc != 1)) || return 0
+  ((rc == 0)) || {
+    echo "check.sh: the search for '$why' failed (exit $rc)" >&2
+    exit 2
+  }
   found=1
   printf '%s\n' "$why"
   while IFS= read -r l; do printf '  %s\n' "$l"; done <<<"$hits"
