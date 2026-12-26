@@ -15,15 +15,17 @@
 
         settings = {
           dns = {
-            # cloudflare DoH as primary, quad9 as fallback
             # no IPv6, as the router narwhal uses doesn't support it
+            # the first answer wins, so quad9's blocking 9.9.9.9 would block a site only sometimes
+            upstream_mode = "parallel";
             upstream_dns = [
               "https://1.1.1.1/dns-query"
-              "https://1.0.0.1/dns-query"
+              "https://9.9.9.10/dns-query"
             ];
+            # plain dns, for when https itself fails
             fallback_dns = [
-              "9.9.9.9"
-              "149.112.112.112"
+              "1.1.1.1"
+              "9.9.9.10"
             ];
           };
 
