@@ -708,7 +708,6 @@ var cases = map[string][]group{
 			{"url": "https://www.google.com/search?q=docs.google.com"}, {"url": "https://github.com"}, {"url": "back"},
 			{"url": "https://maps.google.com"}, {"url": "https://example.com/mail.google.com"}}},
 	},
-	// the case table sends no transcript, so no ask can be read. TestUnaskedArtifact covers the rest
 	"block-commit-style": {
 		{want: "allow", cmds: []string{"git commit -m 'fix sketchybar'"}},
 		{want: "deny", reason: "sentences", cmds: []string{"git commit -m 'fix sketchybar\n\nIt broke on 27.2.'"}},
@@ -720,6 +719,7 @@ var cases = map[string][]group{
 			"cp tracked.txt /private/tmp/claude-501/-Users-x/abc/scratchpad/"}},
 		{want: "deny", reason: "new-scratch.sh", files: []string{"/private/tmp/claude-501/s/1/scratchpad/a.py"}, content: "x"},
 	},
+	// the case table sends no transcript, so no ask can be read. TestUnaskedArtifact covers the rest
 	"block-unasked-artifact": {
 		{tool: "mcp__claude-artifacts__publish_version", want: "deny", reason: "do not retry", inputs: []map[string]any{{"content": "x"}}},
 	},
