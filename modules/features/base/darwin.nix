@@ -19,6 +19,15 @@
       duetuid=$(id -u eric)
       launchctl bootout gui/"$duetuid"/com.apple.duetexpertd 2>/dev/null || true
       launchctl disable gui/"$duetuid"/com.apple.duetexpertd 2>/dev/null || true
+      # keep ~/dev on spotlight's search privacy list, since .metadata_never_index does nothing on a folder
+      # reading the list takes root and full disk access for the terminal
+      spotlight=/System/Volumes/Data/.Spotlight-V100/VolumeConfiguration.plist
+      if ! excluded=$(/usr/libexec/PlistBuddy -c "Print :Exclusions" "$spotlight" 2>/dev/null); then
+        echo "spotlight: can't read the search privacy list, give the terminal full disk access" >&2
+      elif ! printf '%s\n' "$excluded" | grep -qxF "    /Users/eric/dev"; then
+        /usr/libexec/PlistBuddy -c "Add :Exclusions: string /Users/eric/dev" "$spotlight"
+        /usr/bin/killall mds || true
+      fi
     '';
 
     # skip evaluating the darwin option docs for the html manual and darwin-help
