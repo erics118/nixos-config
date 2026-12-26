@@ -278,6 +278,21 @@ func rexScripts(a []string) []string {
 	return typedLines([]string{strings.Join(ParseArgs("rex send", ops[1:]).Operands, " ")})
 }
 
+// TmuxCommands splits the words after tmux's own options into the commands it chains with ;
+func TmuxCommands(ops []string) [][]string {
+	var out [][]string
+	for rest := ops; len(rest) > 0; {
+		cmd := rest
+		if j := slices.Index(rest, ";"); j >= 0 {
+			cmd, rest = rest[:j], rest[j+1:]
+		} else {
+			rest = nil
+		}
+		out = append(out, cmd)
+	}
+	return out
+}
+
 func tmuxScripts(a []string) []string {
 	if program(At(a, 0)) != "tmux" {
 		return nil
@@ -287,13 +302,7 @@ func tmuxScripts(a []string) []string {
 	if s, m := lead.Value("-c"); m.Possible() {
 		out = append(out, s)
 	}
-	for rest := lead.Operands; len(rest) > 0; {
-		cmd := rest
-		if j := slices.Index(rest, ";"); j >= 0 {
-			cmd, rest = rest[:j], rest[j+1:]
-		} else {
-			rest = nil
-		}
+	for _, cmd := range TmuxCommands(lead.Operands) {
 		for _, name := range tmuxRunnersFor(At(cmd, 0)) {
 			ops := ParseArgs("tmux "+name, cmd[1:]).Operands
 			switch name {

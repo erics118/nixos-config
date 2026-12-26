@@ -1320,12 +1320,16 @@ var cases = map[string][]group{
 		{want: "deny", cmds: []string{"tmux -S /private/tmp/tmux-501/default kill-server", `tmux -S "${TMUX%%,*}" kill-session -t main`,
 			"kill $(pgrep tmux)", "pgrep tmux | xargs kill", "tmux respawn-pane -k -t main", "tmux respawn-pane -kt main", "tmux run-shell 'tmux kill-server'",
 			"tmux if-shell true '' kill-server",
+			// --help spares only the tmux command it belongs to, and --help as an option's value is no help
+			`tmux kill-server \; set-option -g @x --help`, `tmux kill-session -t main \; set-environment X --help`,
+			"tmux kill-server ';' list-sessions --help", "tmux set-option -g @x --help ';' kill-server", "tmux kill-session -t --help",
 			// scratch rm kills the tmux and rex sessions inside the folder it trashes
 			"scratch rm", "scratch rm ~/dev/scratch/x", "cd ~/dev/scratch/x && scratch rm"}},
 		{want: "allow", cmds: []string{"scratch", "scratch --help"}},
 		// a --help or --version invocation prints and kills nothing. bare `rex server stop` still denies (below)
 		{want: "allow", cmds: []string{"rex block close --help", "rex server stop --help", "rex window close --help",
-			"rex session kill --help", "rex kill --help", "rex --version", "tmux kill-server --help"}},
+			"rex session kill --help", "rex kill --help", "rex --version", "tmux kill-server --help",
+			"tmux kill-session -t main --help", "tmux set-option -g @x y ';' kill-server --help"}},
 		{want: "allow", cmds: []string{"tmux -L agent kill-server", "tmux -Lagent kill-session -t main", "tmux -S /tmp/s kill-server",
 			"tmux ls", "pkill node", "pkill -u eric node", "pgrep tmux", "tmux -L agent respawn-pane -k -t x", "kill $(pgrep node)"}},
 		{want: "deny", cmds: []string{"rex kill main", "rex session kill main", "rex -S narwhal kill main", "rex --timeout 5s kill x",
