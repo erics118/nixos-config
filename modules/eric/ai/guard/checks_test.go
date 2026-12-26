@@ -1323,6 +1323,8 @@ var cases = map[string][]group{
 			// --help spares only the tmux command it belongs to, and --help as an option's value is no help
 			`tmux kill-server \; set-option -g @x --help`, `tmux kill-session -t main \; set-environment X --help`,
 			"tmux kill-server ';' list-sessions --help", "tmux set-option -g @x --help ';' kill-server", "tmux kill-session -t --help",
+			// a semicolon at the end of a word also ends a tmux command
+			`tmux killp\; ls`, `tmux killw\;`, "tmux 'killp;' ls", "tmux 'kill-server;' ls --help",
 			// scratch rm kills the tmux and rex sessions inside the folder it trashes
 			"scratch rm", "scratch rm ~/dev/scratch/x", "cd ~/dev/scratch/x && scratch rm"}},
 		{want: "allow", cmds: []string{"scratch", "scratch --help"}},
@@ -1331,7 +1333,9 @@ var cases = map[string][]group{
 			"rex session kill --help", "rex kill --help", "rex --version", "tmux kill-server --help",
 			"tmux kill-session -t main --help", "tmux set-option -g @x y ';' kill-server --help"}},
 		{want: "allow", cmds: []string{"tmux -L agent kill-server", "tmux -Lagent kill-session -t main", "tmux -S /tmp/s kill-server",
-			"tmux ls", "pkill node", "pkill -u eric node", "pgrep tmux", "tmux -L agent respawn-pane -k -t x", "kill $(pgrep node)"}},
+			"tmux ls", "pkill node", "pkill -u eric node", "pgrep tmux", "tmux -L agent respawn-pane -k -t x", "kill $(pgrep node)",
+			// tmux reads a semicolon inside a word, or one escaped for tmux, as text
+			"tmux send-keys -t s 'a;b' Enter", `tmux send-keys -t s 'killp\;' Enter`}},
 		{want: "deny", cmds: []string{"rex kill main", "rex session kill main", "rex -S narwhal kill main", "rex --timeout 5s kill x",
 			`rex block close -s "$REX_SESSION" block:1`, "rex window close window:1", "rex server stop", "rex do pane.close",
 			"rex -C studio do client.tab.close", "rex do session.close", "rex do confirm_close_tab", "rex do -b block:1 pane.close",
