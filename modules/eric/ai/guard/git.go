@@ -172,6 +172,12 @@ func onAgentScratchBranch(dir string) bool {
 	return strings.HasPrefix(branch, agentScratch)
 }
 
+// a linked worktree has its own git dir, apart from the repo's common one
+func linkedWorktree(dir string) bool {
+	gitDir, common, ok := strings.Cut(workspace.GitOut(dir, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"), "\n")
+	return ok && gitDir != common
+}
+
 func isCommit(c shell.Call) bool {
 	r, ok := c.Git()
 	return ok && r.Is("git", "commit") == cli.Yes

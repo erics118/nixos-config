@@ -13,7 +13,7 @@ import (
 // prompt before git commands that rewrite history or discard uncommitted work, except in a repo the user made autonomous.
 // asks rather than denies, so anything genuinely wanted is one confirmation away
 func askDangerousGit(h *hook) decision {
-	for _, c := range h.calls {
+	for i, c := range h.calls {
 		forcedCheckout := c.Program() == "gh" && ghpolicy.DiscardsWork(ghpolicy.Resolve(c.Argv))
 		isPath := func(w string) bool { return slices.ContainsFunc(h.paths(c, w), workspace.Exists) }
 		r, ok := c.Git()
@@ -25,7 +25,7 @@ func askDangerousGit(h *hook) decision {
 		if c.GitElsewhere() || h.configOverride().kind != allow {
 			repo = ""
 		}
-		if !autonomousRepo(repo) && !(ok && scratchCleanup(r, repo)) {
+		if !autonomousRepo(repo) && !(ok && (scratchCleanup(r, repo) || h.scratchDiscard(i, r, repo))) {
 			return ask("This git command rewrites history or discards uncommitted work. Approve it, or run it yourself.")
 		}
 	}
@@ -58,6 +58,34 @@ func scratchCleanup(r cli.Result, repo string) bool {
 		}
 	}
 	return false
+}
+
+// scratchDiscard reports h.calls[i] discarding work only in a worktree on a scratch branch, or moving only that branch.
+// a cd that can fail, or another call that can switch branches, may run it on another branch
+func (h *hook) scratchDiscard(i int, r cli.Result, repo string) bool {
+	switch shell.At(shell.GitSub(r), 0) {
+	// a checkout with these can reset, make, or leave a branch
+	case "checkout":
+		if r.Has("-f", "--force", "-b", "-B", "--orphan").Possible() {
+			return false
+		}
+	case "restore", "clean", "reset":
+	default:
+		return false
+	}
+	c := h.calls[i]
+	if repo == "" || !(c.SureDir() || c.NamesRepo()) || !linkedWorktree(repo) || !onAgentScratchBranch(repo) {
+		return false
+	}
+	top := repoTop(repo)
+	for j, m := range h.calls {
+		mr, ok := m.Git()
+		ghCheckout := m.Program() == "gh" && ghpolicy.Resolve(m.Argv).Is("gh", "pr", "checkout") != cli.No
+		if j != i && (ghCheckout || (ok && movesHead(mr) && slices.Contains([]string{"", top}, moverRepo(m)))) {
+			return false
+		}
+	}
+	return true
 }
 
 // dangerousGit reports a git command that rewrites history or discards work. isPath tells a path from a commit or branch.
