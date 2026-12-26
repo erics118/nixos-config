@@ -27,11 +27,11 @@ files=("$HOME"/.claude/projects/*/"$id.jsonl")
 }
 printf 'state: %s\ncwd: %s\ntranscript: %s\n\n' "$status" "$cwd" "${files[0]}"
 
-# fromjson? skips a line the session is still writing
+# read from the end, since a transcript can reach hundreds of MB. fromjson? skips a line still being written
+# tac -b keeps that unended line apart from the one before. it joins lines 1 and 2, which are never a reply
 message=$(
-  jq -Rc 'fromjson? | select(.type == "assistant" and .isSidechain != true)
-    | [.message.content[] | select(.type == "text").text] | select(length > 0) | join("\n")' "${files[0]}" |
-    tail -n 1 | jq -r .
+  jq -Rnr 'first(inputs | fromjson? | select(.type == "assistant" and .isSidechain != true)
+    | [.message.content[] | select(.type == "text").text] | select(length > 0) | join("\n"))' < <(tac -b "${files[0]}")
 )
 total=$(wc -l <<<"$message")
 head -n "$max" <<<"$message"

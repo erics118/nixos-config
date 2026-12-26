@@ -12,7 +12,7 @@ Each agent stores sessions as JSONL:
 - Claude Code:
   - Path: `~/.claude/projects/<dir>/*.jsonl`. `<dir>` is the directory the session started in, with both `/` and `.` replaced by `-`. For example, `/Users/eric/dev/foo` becomes `-Users-eric-dev-foo` and `/Users/eric/.local/bin` becomes `-Users-eric--local-bin`. Sessions started in subdirectories have their own folders.
   - Find: `ls ~/.claude/projects | rg <repo-name>`
-  - User messages: `jq -r 'select(.type=="user" and (.message.content|type)=="string") | .message.content' FILE`. Skip injected blocks that start with `<`, such as `<command-message>` wrappers.
+  - User messages: `~/.agents/bin/chat-log.py -u FILE...`. Without `-u` it adds Claude's replies, and `-t` adds tool calls and results. `-g REGEX`, `--since`, and `--until` narrow it. Its times are already local.
 - Codex:
   - Path: `~/.codex/sessions/YYYY/MM/DD/*.jsonl`. The directory comes from `jq -r 'select(.type=="session_meta") | .payload.cwd' FILE`.
   - Find: `rg -l '"cwd":"<repo-path>"' ~/.codex/sessions`

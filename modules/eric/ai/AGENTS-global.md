@@ -180,8 +180,8 @@ tested section also held the term rule in Working with me and the claim rule in 
   keep its files until I say the task is done
 - Make one commit per finished feature or fix. Its message is one short line, all lowercase, that
   says what changed (add, remove, fix). Anything under it is minimal
-- After a push to a repo with CI, wait until `gh run list --commit "$(git rev-parse HEAD)"` lists
-  its run, then watch it (`gh run watch`, in the background) before reporting done
+- After a push to a repo with CI, run `~/.agents/bin/wait-ci.sh` in the background, and report done
+  only after it prints the results
 - Never offer or ask to do something you're not allowed to do. You can't post or change anything
   on GitHub, such as a comment, a review, or a PR's title, description, or draft state. You can't
   set `eric-agent` keys in git config. Give me the text or command to use instead
@@ -211,6 +211,15 @@ tested section also held the term rule in Working with me and the claim rule in 
   include hidden and ignored files)
 - Write a `cd` to a variable as `cd -- "${dir:?}"`, so an empty value fails instead of landing
   in `$HOME`
+- For these jobs, use the scripts in `~/.agents/bin/`, never your own `pdftotext`, `jq`, or Python.
+  Every regex ignores case. The PDF ones are awk regexes: write `[0-9]` for `\d` and `\y` for `\b`
+  - `pdf-grep.sh REGEX [DIR...]`: which PDFs in a folder match, with match counts and page numbers
+  - `pdf-context.sh [-C N] REGEX PDF`: the matching lines of one PDF, with N lines around each
+  - `pdf-text.sh PDF [FIRST [LAST]]`: the text of a whole PDF, or of those pages
+  - `web-text.sh URL|FILE`: all the text of a web page. It can't run JavaScript
+  - `chat-log.py [-u] [-t] [-g REGEX] TRANSCRIPT...`: the messages in Claude chats. `-u` is only
+    mine, `-t` adds tool calls, and `-g` keeps those that match a Python regex. Find transcripts
+    with `rg -l` over `~/.claude/projects`
 - Delete with `trash <path>`
 - For a tailnet host, use plain `ssh <host>`
 - On macOS, run `sudo <cmd>` directly and let TouchID prompt
