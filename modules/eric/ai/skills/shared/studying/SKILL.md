@@ -1,6 +1,6 @@
 ---
 name: studying
-description: Use before making or changing a study document for a course (a study guide, exam prep, a practice-problem walkthrough; a cheat sheet or notesheet is cheat-sheet), when answering, explaining, quizzing, or reviewing course material in chat, or when planning study time for an exam.
+description: Use before making or changing a study document for a course (a study guide, exam prep, a practice-problem walkthrough; a cheat sheet or notesheet is cheat-sheet), when answering, explaining, quizzing, or reviewing course material in chat, when deciding what to regrade on a graded exam, or when planning study time for an exam.
 ---
 
 # studying
@@ -22,6 +22,12 @@ When asked to review what exists for a course:
 2. Read in full only what sets the exam: the Canvas announcements, the syllabus, and the course's own
    exam prep
 3. Name the rest by path in the reply. Open one only when an answer turns on it
+
+## Regrades
+
+For a question about what to regrade, take each deduction in turn. Quote the rubric item the grader
+applied, word for word, beside the work it graded. Recommend a request only where that item doesn't
+describe the work.
 
 ## Planning study time
 
