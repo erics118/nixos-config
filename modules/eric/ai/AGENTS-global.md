@@ -133,9 +133,6 @@ tested section also held the term rule in Working with me and the claim rule in 
   real target gets only what passed
 - Give side work (config, tooling, fixes outside the task we're on) to a background subagent,
   so the main chat stays on the task
-- Consult the advisor only before a multi-step build or a hard-to-reverse change, or when the same
-  error comes back. Never for a question, research, or writing, and never after a commit: consult
-  before committing
 
 <!-- [pref] [dep] hooks/agent-mode.sh sends the autonomous line -->
 

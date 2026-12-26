@@ -16,7 +16,7 @@ A change to instruction text (a skill, an `AGENTS.md`, docs, notes) has no behav
 
 A tool call that returned without error is not a check. Never write `Checked: the edit applied` or the like.
 
-A review (codex, advisor, a subagent) covers only the version it read. After any edit to the work, rerun it before reporting its verdict.
+A review (codex, a subagent) covers only the version it read. After any edit to the work, rerun it before reporting its verdict.
 
 ## Recipes
 
