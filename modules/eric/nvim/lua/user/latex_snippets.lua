@@ -35,7 +35,7 @@ local function ma(trig, nodes)
 end
 
 -- math autosnippet with a lua-pattern trigger
--- unguarded on purpose: \alpha2 must still become \alpha_2
+-- unguarded on purpose: the / fraction must still fire right after a \command name
 local function mr(trig, nodes)
     return s(
         { trig = trig, snippetType = "autosnippet", condition = in_math, wordTrig = false, trigEngine = "pattern" },
@@ -76,9 +76,7 @@ ls.add_snippets("tex", {
     ma("lrb", fmta("\\left[ <> \\right] <>", { i(1), i(0) })),
     ma("lrc", fmta("\\left\\{ <> \\right\\} <>", { i(1), i(0) })),
 
-    -- sub / superscripts
-    mr("([%a])(%d)", { cap(1), t("_"), cap(2) }),
-    mr("([%a])_(%d%d)", { cap(1), t("_{"), cap(2), t("}") }),
+    -- superscripts
     ma("sr", { t("^2") }),
     ma("cb", { t("^3") }),
     ma("compl", { t("^{c}") }),
