@@ -235,6 +235,16 @@ class Messages:
                 return found
         return []
 
+    def add_groups(self, found):
+        """the chats found, then every other group with a person from a one-on-one chat among them"""
+        people = [chat.members[0] for chat in found if not chat.is_group]
+        ids = {chat.ids[0] for chat in found}
+        return found + [
+            chat
+            for chat in self.chats()
+            if chat.is_group and chat.ids[0] not in ids and any(p in chat.members for p in people)
+        ]
+
     def label_senders(self, chat):
         """use short names, except for two people in the chat who share one"""
         marks = ",".join("?" * len(chat.ids))
@@ -428,7 +438,7 @@ def parse_args():
     chat_help = "a group's title, its members ('Ana, Ben & Cy'), or one person's name, number, or email"
 
     listing = commands.add_parser("list", help="list chats, newest first")
-    listing.add_argument("chat", nargs="?", help=f"only chats that match: {chat_help}")
+    listing.add_argument("chat", nargs="?", help=f"only chats that match: {chat_help}. a person's groups follow")
     listing.add_argument("-n", type=positive, default=20, help="how many chats (default 20)")
 
     reading = commands.add_parser("read", help="print one chat, oldest message first")
@@ -456,10 +466,12 @@ def main():
         fail("no chat with messages matches. run list to see them")
 
     if args.command == "list":
+        if args.chat:
+            found = messages.add_groups(found)
         for chat in found[: args.n]:
             print(describe(chat))
         if len(found) > args.n:
-            print(f"{len(found) - args.n} older chats cut (raise -n to see them)")
+            print(f"{len(found) - args.n} more chats cut (raise -n to see them)")
         return
     if len(found) > 1:
         listed = "\n".join(describe(chat) for chat in found[:20])

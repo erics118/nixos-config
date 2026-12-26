@@ -19,6 +19,8 @@ description: Use when the user asks to read, find, summarize, or answer somethin
    name in parentheses. An unnamed group is found by its members in any order. When several chats
    match, `read` lists them and exits 1. Rerun with `--id`, and pick the newest only when the user
    asked for the latest. Otherwise pick by members or dates, and say which one you read.
+   For a topic instead of a chat, such as a trip, run `list` on each person involved and read their
+   groups too, since `read` with one person's name opens only the one-on-one chat.
 2. **Read enough.** The `showing N of M` line says how many older entries were cut. Raise `-n` until
    the start of the exchange in question is on screen.
 3. **Open the images that matter.** An attachment on this Mac prints as a path, which Read can open.
