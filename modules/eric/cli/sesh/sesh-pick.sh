@@ -109,7 +109,7 @@ EOF
     ;;
   --list)
     # set popup too, so a reload inside tmux prints rows here instead of opening a popup
-    list_flags=$2 popup=1
+    list_flags=${2?--list needs F} popup=1
     shift
     ;;
   --sessions) sessions_only=1 ;;
