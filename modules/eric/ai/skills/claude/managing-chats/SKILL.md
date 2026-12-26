@@ -9,6 +9,8 @@ description: Use before opening another Claude chat in a Rex tab, and when check
 
 In autonomous mode, use subagents. Open a chat only for work the user wants to manage by hand.
 
+When the user says to merge into a chat, he just means handoff into that chat.
+
 ## Open
 
 Use one name for the tab and the session, `eric-agent-scratch-<topic>`. The guard lets you close a

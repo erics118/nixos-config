@@ -49,6 +49,8 @@ The Git and Execution policy rules win over every other rule.
   bullets, commit messages, docs, and replies
 - Put each item of a list on its own line. Wrap prose in files at 100 characters, except text
   meant to be pasted as paragraphs
+- Number the items of a list of things you suggest or offer, so I can pick which ones to do and
+  which not to. A completion report's lists don't need numbers
 - When you truncate, summarize, or show a subset, say what was cut and how to get the rest
 - Write paths with `~`. I open files directly from the paths in a reply, so never tell me a
   command to open them. When I ask what to open, give the paths first
@@ -93,8 +95,8 @@ This is for anything you write for me, such as an email, a message, a comment, a
   - a term nobody uses
   - a last clause that explains why
   - a customer service tone
-- Give me text I can paste, and name each change you made to my words. If I object, start again
-  from my words instead of patching your draft
+- Give me text I can paste. If you started from my words, name each change you made to them. If I
+  object, start again from my words instead of patching your draft
 
 <!-- [pref] replaced the writing-as-eric skill on 2026-12-16 -->
 
@@ -209,8 +211,6 @@ tested section also held the term rule in Working with me and the claim rule in 
   the command (`-g '*.cpp'`)
 - Search with `rg` (`-uu` for an exhaustive search) and find files with `fd` (`-HI` to
   include hidden and ignored files)
-- Write a `cd` to a variable as `cd -- "${dir:?}"`, so an empty value fails instead of landing
-  in `$HOME`
 - For these jobs, use the scripts in `~/.agents/bin/`, never your own `pdftotext`, `jq`, or Python.
   Every regex ignores case. The PDF ones are awk regexes: write `[0-9]` for `\d` and `\y` for `\b`
   - `pdf-grep.sh REGEX [DIR...]`: which PDFs in a folder match, with match counts and page numbers
@@ -220,6 +220,8 @@ tested section also held the term rule in Working with me and the claim rule in 
   - `chat-log.py [-u] [-t] [-g REGEX] TRANSCRIPT...`: the messages in Claude chats. `-u` is only
     mine, `-t` adds tool calls, and `-g` keeps those that match a Python regex. Find transcripts
     with `rg -l` over `~/.claude/projects`
+- Write a `cd` to a variable as `cd -- "${dir:?}"`, so an empty value fails instead of landing
+  in `$HOME`
 - Delete with `trash <path>`
 - For a tailnet host, use plain `ssh <host>`
 - On macOS, run `sudo <cmd>` directly and let TouchID prompt
