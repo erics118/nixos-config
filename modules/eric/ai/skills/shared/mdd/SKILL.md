@@ -89,7 +89,7 @@ list it knows. These are the common ones it doesn't:
 | `\middle` before a bar                                                          | `\mid`                                         |
 | `\tag{3}`                                                                       | `\qquad (3)`                                   |
 | `\hspace{1em}`                                                                  | `\quad`                                        |
-| the `hw-sols.cls` macros, such as `\R` and `\abs`                               | `\mathbb{R}`, `\operatorname{Var}`             |
+| the `hw-sols.cls` macros, such as `\R` and `\Var`                               | `\mathbb{R}`, `\operatorname{Var}`             |
 | `\boxed`, `\cancel`, `\color`, `\textcolor`                                     | the formula without it                         |
 
 ## Diagrams, callouts, and wide content
