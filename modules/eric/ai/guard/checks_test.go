@@ -1716,6 +1716,21 @@ func TestTreefmtOnEditRunsTreefmt(t *testing.T) {
 	}
 }
 
+// a $HOME reached through a symlink is still skipped as a root
+func TestTreefmtOnEditSkipsSymlinkedHome(t *testing.T) {
+	dir := direnvRepo(t, "printf \"formatted\\n\" >\"$1\"\n")
+	link := filepath.Join(t.TempDir(), "home")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", link)
+	raw, _ := json.Marshal(map[string]any{"cwd": dir, "tool_input": map[string]any{"file_path": dir + "/file.txt", "content": ""}})
+	run([]string{"post", "claude", "treefmt-on-edit"}, bytes.NewReader(raw), io.Discard, io.Discard)
+	if got, _ := os.ReadFile(dir + "/file.txt"); string(got) != "raw\n" {
+		t.Errorf("treefmt ran in $HOME: file holds %q", got)
+	}
+}
+
 // a file in a repo outside the session's folder gets that repo's AGENTS.md once: as context on Read, as a deny on an edit
 func TestRepoInstructions(t *testing.T) {
 	f := newFixture(t)
