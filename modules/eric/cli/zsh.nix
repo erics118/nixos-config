@@ -336,7 +336,6 @@
           dcudb = "docker compose up --build -d";
           dcd = "docker compose down";
           dce = "docker compose exec";
-          dci = "docker compose inspect";
           dcl = "docker compose logs";
           dclf = "docker compose logs -f";
           dcr = "docker compose run";
