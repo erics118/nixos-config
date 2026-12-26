@@ -363,12 +363,14 @@ func TestSmartPunctNormalizes(t *testing.T) {
 	}
 }
 
-// a program found only as a system copy, such as Apple's make, may be wanted from nixpkgs on purpose
+// a program found only as a system copy, such as Apple's make, may be wanted from nixpkgs on purpose,
+// except one that currentSystem names, such as Apple's sqlite3
 func TestNixShellSkipsSystemCopies(t *testing.T) {
 	for path, want := range map[string]bool{"/usr/bin/make": false, "/bin/ls": false, "/usr/sbin/chown": false,
-		"/sbin/ping": false, "/run/current-system/sw/bin/jq": true, "/opt/homebrew/bin/make": true} {
-		if got := userInstalled(path); got != want {
-			t.Errorf("userInstalled(%q) = %v, want %v", path, got, want)
+		"/sbin/ping": false, "/run/current-system/sw/bin/jq": true, "/opt/homebrew/bin/make": true,
+		"/usr/bin/sqlite3": true, "/usr/sbin/sqlite3": true} {
+		if got := usableCopy(path); got != want {
+			t.Errorf("usableCopy(%q) = %v, want %v", path, got, want)
 		}
 	}
 }
