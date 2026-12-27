@@ -30,6 +30,12 @@
       fi
     '';
 
+    # keys only, since macos accepts passwords by default. ssh-server.nix does the same on nixos
+    services.openssh.extraConfig = ''
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+    '';
+
     # skip evaluating the darwin option docs for the html manual and darwin-help
     documentation.doc.enable = false;
 
