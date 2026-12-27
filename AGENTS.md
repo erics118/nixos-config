@@ -1,5 +1,6 @@
 # nixos-config
 
+- Commit and push here only when Eric says to, not after every change. In this repo, this replaces the global rule to commit and push finished work
 - Eric pushes work straight to `main`, with no pull request. Never open or suggest one
 - Eric commits to local `main` before pushing, so `origin/main` can be missing his commits. Before rebasing a branch or handing him a push to `main`, run `git log origin/main..main`. If it lists commits, build on local `main`, and tell him the push carries them too
 - Never update the `nixos-config-private` input in `flake.lock` by hand. A push to `main` in `~/nixos-config-private` runs its `notify-nixos-config.yml`, which starts `update-flake-lock.yml` here. That opens a PR for the one input, and the PR merges itself once its checks pass. When both repos have commits to push, push this one first, since the bot's merge can land on `origin/main` before his push. Run `git pull` here after the merge. narwhal and turtle deploy `origin/main` every 6 hours, once `check.yml` passes on it (`modules/features/system/auto-upgrade.nix`)
@@ -16,3 +17,13 @@
 - When a nix-managed symlink replaces an existing config dir, move the old one to `<dir>.bak`, never delete it. Only the user removes the `.bak`
 - Scripts that run only on the user's machines can use zsh-isms. Keep POSIX `sh` for CI, containers, and anything distributed
 - In the agent stack (`modules/eric/ai/`), only Claude is maintained. Codex stays for the `consulting-codex` skill, and pi is unmaintained. Don't flag, fix, or test for Codex or pi unless asked
+
+## Checking a change here
+
+These add to the `verify` skill.
+
+- Before handing over a commit or a push, run `just check` in the background. It runs `nix flake check`, as CI does. Running only separate checks has missed a formatting failure
+- After an edit to a desktop config, do what its row in `modules/eric/desktop/README.md` says before testing
+- Test a zsh hook or prompt change in a fresh Rex pane: a normal command, a failing one, and Enter on an empty line
+- Test a key binding or picker by using it in a scratch Rex session, through to its last step
+- Before a switch that installs a patched program, such as yabai, run the built binary and see that it stays up. A build alone has missed a crash at startup
