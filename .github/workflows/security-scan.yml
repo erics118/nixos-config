@@ -1,0 +1,173 @@
+name: security-scan
+
+# scan what each host runs for known cves, and have claude judge only the ones no earlier run settled
+# a serious one alerts eric's phone, and opens a nixpkgs update for eric to merge if a fix is out
+
+on:
+  schedule:
+    - cron: "41 11 * * *" # 6:41 est
+  workflow_dispatch:
+
+concurrency:
+  group: security-scan
+
+permissions: {}
+
+jobs:
+  scan:
+    strategy:
+      matrix:
+        os:
+          - ubuntu-26.04
+          - ubuntu-26.04-arm
+          - macos-26
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555 # v0.10.0
+        with:
+          ssh-private-key: ${{ secrets.PRIVATE_FLAKE_DEPLOY_KEY }}
+
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        with:
+          extra_nix_config: |
+            extra-substituters = https://cache.numtide.com
+            extra-trusted-public-keys = niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g=
+            netrc-file = /etc/nix/netrc
+
+      # the rex flake input needs this login until rex's first release
+      - run: |
+          sudo install -m 600 -o "$USER" /dev/null /etc/nix/netrc
+          printf 'machine pkgs.superlogical.com login rex password %s\n' "$REX_PACKAGE_TOKEN" >/etc/nix/netrc
+        env:
+          REX_PACKAGE_TOKEN: ${{ secrets.REX_PACKAGE_TOKEN }}
+
+      # pull only: flake-check is the job that pushes
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
+        with:
+          name: erics118
+          extraPullNames: nix-community,numtide,devenv,catppuccin
+          skipPush: true
+
+      # vulnxscan joins vulnix and grype, which each miss cves the other finds, and drops the ones nixpkgs patched
+      # osv is skipped, since it matches a bare name against every ecosystem, such as npm
+      - run: |
+          system=$(nix eval --impure --raw --expr builtins.currentSystem)
+          mkdir scan
+          for check in $(nix eval --raw ".#checks.$system" --apply 'c: toString (builtins.filter (n: builtins.match "(nixos|darwin)-.*" n != null) (builtins.attrNames c))'); do
+            nix shell --inputs-from . nixpkgs#sbomnix --command \
+              vulnxscan "$(nix build --no-link --print-out-paths ".#checks.$system.$check")" --skip-osv --out "scan/${check#*-}.csv"
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scan-${{ matrix.os }}
+          path: scan/
+
+  triage:
+    needs: scan
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    # claude's step gets neither permission, and its answer stays in this job
+    # artifacts and job outputs are public here, and the answer says how a host can be attacked
+    permissions:
+      contents: read
+      actions: write # read the last run's artifact, start update-flake-lock.yml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: main
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: scan-*
+          merge-multiple: true
+          path: scan
+
+      # with no earlier list, or one past its 90 days, claude judges every finding again
+      # a fork's pull request can run its own copy of this workflow, so only these two events count
+      - id: new
+        run: |
+          last=$(gh run list --workflow security-scan.yml --branch main --status success --json databaseId,event \
+            --jq 'map(select(.event == "schedule" or .event == "workflow_dispatch"))[0].databaseId // empty')
+          [ -z "$last" ] || gh run download "$last" --name known --dir known || true
+          [ -f known/known.json ] || { mkdir -p known && echo '{}' >known/known.json; }
+          channel=$(curl -sSf -o /dev/null -w '%{redirect_url}' https://channels.nixos.org/nixos-unstable/nixexprs.tar.zst)
+          python3 main/.github/new-findings.py known/known.json "$channel" scan/*.csv >scan/new.json
+          echo "count=$(jq length scan/new.json)" | tee -a "$GITHUB_OUTPUT"
+          echo "channel=$channel" >>"$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+
+      - if: steps.new.outputs.count != '0'
+        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+
+      - if: steps.new.outputs.count != '0'
+        working-directory: main
+        run: |
+          newest="sh $GITHUB_WORKSPACE/main/.github/newest-nixpkgs.sh"
+          sed "s|NEWEST_NIXPKGS|$newest|g" .github/triage.md >../scan/prompt.md
+          sh .github/claude.sh ../scan/prompt.md "$SCHEMA" 150 "$newest" ../scan >../scan/answer.json
+        env:
+          SCHEMA: >-
+            {"type": "object", "required": ["serious"], "properties": {"serious": {"type": "array", "items": {"type": "object", "required": ["id", "package", "fixed", "reason"], "properties": {"id": {"type": "string"}, "package": {"type": "string"}, "fixed": {"type": "boolean"}, "reason": {"type": "string"}}}}}}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+
+      # an id and package that are not in new.json drop out of the join
+      # one that waits for a fix alerts again only once the fix is out
+      - if: steps.new.outputs.count != '0'
+        run: |
+          jq --slurpfile answer scan/answer.json '[.[] as $n | $answer[0].serious[]
+            | select(.id == $n.id and .package == $n.package) | $n + { fixed, reason }]' scan/new.json >scan/serious.json
+          jq --slurpfile new scan/new.json --slurpfile serious scan/serious.json --arg channel "$CHANNEL" '
+            def known($value): map(.id + " " + .package + " " + (.hosts | keys[]) | { key: ., $value }) | from_entries;
+            . + ($new[0] | known(null)) + ($serious[0] | map(select(.fixed | not)) | known($channel))' known/known.json >scan/known.json
+          mv scan/known.json known/known.json
+
+          jq '[.[] | select(.fixed or (.waiting | not))]' scan/serious.json >scan/alert.json
+          [ "$(jq length scan/alert.json)" != 0 ] || exit 0
+          url=$(jq -r '"https://nvd.nist.gov/vuln/detail/\(.[0].id)"' scan/alert.json)
+          title="serious vulnerability, no fix out yet"
+          if jq -e 'any(.fixed)' scan/alert.json >/dev/null; then
+            gh workflow run update-flake-lock.yml --ref main -f input=nixpkgs
+            url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pulls?q=is:open+head:update-flake-lock-nixpkgs"
+            title="serious vulnerability, merge the nixpkgs update"
+          fi
+          message=$(jq -r '.[] | "\(.package) on \(.hosts | keys | join(", ")) (\(.id)\(if .fixed then "" else ", no fix yet" end)): \(.reason)"' scan/alert.json)
+          sh main/.github/ntfy.sh "$title" "$message" "$url"
+        env:
+          CHANNEL: ${{ steps.new.outputs.channel }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NTFY_TOKEN: ${{ secrets.NTFY_GITHUB_TOKEN }}
+
+      # the next run reads this only if this whole run passed, so a failed one is judged again
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: known
+          path: known/known.json
+
+  broken:
+    needs: [scan, triage]
+    if: failure()
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - run: sh .github/ntfy.sh "security scan failed" "new vulnerabilities went unchecked today" "$URL"
+        env:
+          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          NTFY_TOKEN: ${{ secrets.NTFY_GITHUB_TOKEN }}
