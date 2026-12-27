@@ -137,15 +137,15 @@ EOF
     exit
     ;;
   --list)
-    list "$2"
+    list "${2?--list needs F}"
     exit
     ;;
   --kill)
-    [[ -n $2 ]] && rex kill "$2" >/dev/null
+    [[ -n ${2?--kill needs ID} ]] && rex kill "$2" >/dev/null
     exit
     ;;
   --new)
-    open_new "$2"
+    open_new "${2?--new needs NAME}"
     exit
     ;;
   --sessions) sessions_only=1 ;;

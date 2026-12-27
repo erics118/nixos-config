@@ -10,8 +10,8 @@
 | `karabiner/karabiner.edn`            | live                                       | the `goku-watch` agent reruns goku, log in `~/.local/state/goku.log`                         |
 | `raycast/scripts/`                   | live                                       | add `~/.config/raycast/script-commands` once with "Add Script Directory" in Raycast settings |
 | `firefox/chrome/`, `firefox/user.js` | live, per entry in `firefox.nix`           | see `firefox/README.md`                                                                      |
-| `smhkd/smhkdrc`                      | store copy                                 | `just switch`, then `smhkd -r`                                                               |
-| `yabai/`                             | store copy                                 | `just switch`, then `yabai --restart-service`                                                |
+| `smhkd/smhkdrc`                      | live                                       | `smhkd -r`                                                                                   |
+| `yabai/`                             | live                                       | `yabai --restart-service`                                                                    |
 
 ## Forks
 
