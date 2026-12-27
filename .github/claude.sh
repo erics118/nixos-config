@@ -19,7 +19,8 @@ root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 claude=$(NIXPKGS_ALLOW_UNFREE=1 nix build --impure --no-link --print-out-paths --inputs-from "$root" nixpkgs#claude-code)
 
 # --restricted ignores the repo's own settings and keeps the file tools inside the listed directories
-# the scrub keeps the token out of COMMAND's environment
+# the scrub keeps the token out of COMMAND's environment, and swaps dontAsk for the default mode
+# with nobody to ask, both deny whatever --allowedTools doesn't list
 export CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
 # a host build outlasts the default limit
 export BASH_DEFAULT_TIMEOUT_MS=1800000 BASH_MAX_TIMEOUT_MS=1800000

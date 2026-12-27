@@ -128,7 +128,7 @@ jobs:
         run: |
           stub="$GITHUB_WORKSPACE/main/.github/stub-nix.sh"
           sed "s|STUB_NIX|sh $stub|" ../main/.github/fix-update.md >../fix/prompt.md
-          sh ../main/.github/claude.sh ../fix/prompt.md "$SCHEMA" 100 "sh $stub build" ../logs /nix/store >../fix/answer.json
+          sh ../main/.github/claude.sh ../fix/prompt.md "$SCHEMA" 100 "sh $stub build" ../logs ../main/.github /nix/store >../fix/answer.json
           jq -r .comment ../fix/answer.json >../fix/comment.md
           git add --all
           git diff --cached --binary >../fix/fix.patch
