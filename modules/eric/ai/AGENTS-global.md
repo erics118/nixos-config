@@ -172,9 +172,9 @@ tested section also held the term rule in Working with me and the claim rule in 
 
 - Commit and push finished work without checking whether you may. The guard reads
   `eric-agent.commit` and `eric-agent.push` (`on`, `branch`, `ask`, or `off`) and allows it, asks
-  me, or blocks it, so don't ask in chat first. A commit on your own `eric-agent-scratch-` branch
+  me, or blocks it, so don't ask in chat first. A commit on your own `agent-` branch
   needs no setting
-- Name throwaway branches, rex sessions, and tmux servers `eric-agent-scratch-<name>`.
+- Name throwaway branches, rex sessions, and tmux servers `agent-<name>`.
   Never push them. Delete them when the task ends. Stopping work partway is not the task ending:
   keep its files until I say the task is done
 - Make one commit per finished feature or fix. Its message is one short line, all lowercase, that

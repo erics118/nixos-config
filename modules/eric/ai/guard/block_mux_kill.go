@@ -26,7 +26,7 @@ func blockMuxKill(h *hook) decision {
 	// kill $(pgrep tmux) and pgrep tmux | xargs kill reach the server through its pids
 	pids := h.anyCall(func(c shell.Call) bool { return (c.Program() == "pgrep" || c.Program() == "pidof") && killsMux(c) })
 	if (pids && h.runs("kill")) || h.anyCall(killsMuxCall) {
-		return deny("Agents never kill sessions, close tabs or panes, or stop the server on the user's tmux or rex. Label what you create eric-agent-scratch-<name> (rex new eric-agent-scratch-x, rex split --label eric-agent-scratch-x) and close it by that label, run your own server (tmux -L <name>, or rex -S <its socket>), or tell the user what to close.")
+		return deny("Agents never kill sessions, close tabs or panes, or stop the server on the user's tmux or rex. Label what you create agent-<name> (rex new agent-x, rex split --label agent-x) and close it by that label, run your own server (tmux -L <name>, or rex -S <its socket>), or tell the user what to close.")
 	}
 	return decision{}
 }
@@ -102,7 +102,7 @@ func rexKills(c shell.Call) bool {
 	return false
 }
 
-// agents label what they create eric-agent-scratch-<name>, and rex resolves a target by its label.
+// agents label what they create agent-<name>, and rex resolves a target by its label.
 // an id could name anything, so only labels with the prefix are the agent's to close
 func agentTargets(targets []string) bool {
 	return len(targets) > 0 && !slices.ContainsFunc(targets, func(t string) bool { return !strings.HasPrefix(t, agentScratch) })

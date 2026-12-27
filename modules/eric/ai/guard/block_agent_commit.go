@@ -12,7 +12,7 @@ import (
 )
 
 // gate agent commits on `git config eric-agent.commit`: off (default), ask, on, or branch, which allows only commands
-// that move the checked-out branch, not main or master. commits inNewRepo, or that move only an eric-agent-scratch-
+// that move the checked-out branch, not main or master. commits inNewRepo, or that move only an agent-
 // branch, need no setting. both branch rules read HEAD first, so a call before the commit that can move it denies
 func blockAgentCommit(h *hook) decision {
 	if d := h.configOverride(); d.kind != allow {

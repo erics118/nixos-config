@@ -67,7 +67,7 @@ TMUX_CLIENTS='focused @1' PATH=$repo/tmux-bin:$PATH TMUX_PANE=%1 expect_quiet tm
 if command -v tmux >/dev/null; then
   tested+=(tmux-agent-resume.sh)
   # the agent's prefix, so a server a failed run leaks is the agent's to kill
-  sock=eric-agent-scratch-agent-resume-test-$$
+  sock=agent-resume-test-$$
   resume_tmux() { tmux -L "$sock" -f /dev/null "$@"; }
   run_hook="'$hooks/tmux-agent-resume.sh' claude <<<'{\"session_id\":\"abc\"}'"
   # each pane signals once its hook has run, then stays open so its options can be read.

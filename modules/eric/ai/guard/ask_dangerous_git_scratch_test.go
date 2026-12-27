@@ -58,7 +58,7 @@ func TestScratchCleanupDoesNotAsk(t *testing.T) {
 	// stash@{1}: made on the default branch. stash@{0}: made on a scratch branch
 	f.write("tracked.txt", "edit on main\n")
 	gitc("stash", "push", "-q", "-m", "keep")
-	gitc("switch", "-q", "-c", "eric-agent-scratch-p1-verify")
+	gitc("switch", "-q", "-c", "agent-p1-verify")
 	f.write("tracked.txt", "edit on scratch\n")
 	gitc("stash", "push", "-q", "-m", "spike")
 
@@ -67,12 +67,12 @@ func TestScratchCleanupDoesNotAsk(t *testing.T) {
 		return runPreHook(t, "claude", in, "ask-dangerous-git")
 	}
 	for _, cmd := range []string{
-		"git branch -D eric-agent-scratch-p1-verify",
-		"git branch -d -f eric-agent-scratch-a eric-agent-scratch-b",
+		"git branch -D agent-p1-verify",
+		"git branch -d -f agent-a agent-b",
 		"git stash drop",
 		"git stash drop stash@{0}",
 		"git stash drop 0",
-		"git branch -d x && git stash drop stash@{0} && git branch -D eric-agent-scratch-x",
+		"git branch -d x && git stash drop stash@{0} && git branch -D agent-x",
 	} {
 		if o := run(cmd); !o.empty {
 			t.Errorf("%q: got %q (%s), want allow", cmd, o.kind, o.reason)
@@ -83,7 +83,7 @@ func TestScratchCleanupDoesNotAsk(t *testing.T) {
 	for _, cmd := range []string{
 		"git -C other stash drop",
 		`git -C "$d" stash drop`,
-		"git branch -D eric-agent-scratch-x main",
+		"git branch -D agent-x main",
 		"git branch -D feature",
 		"git stash drop stash@{1}",
 		"git stash drop 1",
@@ -104,7 +104,7 @@ func TestScratchWorktreeDiscardDoesNotAsk(t *testing.T) {
 	// a stash made in the main checkout, which every worktree of the repo shares
 	f.write("tracked.txt", "edit on main\n")
 	f.git(".", "-c", "user.name=test", "-c", "user.email=test@example.invalid", "stash", "push", "-q", "-m", "keep")
-	f.git(".", "worktree", "add", "-q", "-b", "eric-agent-scratch-wt", "wt")
+	f.git(".", "worktree", "add", "-q", "-b", "agent-wt", "wt")
 	f.git(".", "worktree", "add", "-q", "-b", "feature", "feat")
 	f.git(".", "init", "-q", "other")
 
@@ -174,7 +174,7 @@ func TestScratchWorktreeDiscardDoesNotAsk(t *testing.T) {
 // the main checkout put on a scratch branch is no worktree, so a discard there still asks
 func TestScratchDiscardInMainCheckoutAsks(t *testing.T) {
 	f := newFixture(t)
-	f.git(".", "switch", "-q", "-c", "eric-agent-scratch-main")
+	f.git(".", "switch", "-q", "-c", "agent-main")
 	f.write("tracked.txt", "edit\n")
 	for _, cmd := range []string{"git checkout -- .", "git checkout -- tracked.txt", "git restore tracked.txt", "git clean -fd", "git reset --hard"} {
 		in := map[string]any{"cwd": f.repo, "tool_name": "Bash", "tool_input": map[string]any{"command": cmd}}

@@ -45,7 +45,7 @@ func gitDryRun(r cli.Result) cli.Match {
 }
 
 // agents name their throwaway branches, sessions, and panes with this prefix
-const agentScratch = "eric-agent-scratch-"
+const agentScratch = "agent-"
 
 // gate reads eric-agent.<key> in each repo: on allows, ask asks for approval, and branch, when given, decides the
 // branch setting. any other setting, unset or off included, denies with off, and so does a folder with none to read yet

@@ -474,7 +474,7 @@ var cases = map[string][]group{
 			"git --config-env=alias.x=Y x", "git -c eric-agent.commit=on status"}},
 		{want: "allow", cmds: []string{"git -c core.pager=cat log", "git -c user.name=x commit --dry-run",
 			// a key or value that only contains a user-only name is not that key
-			"git -c branch.eric-agent-scratch-x.merge=refs/heads/x status", "git config set user.name alias"}},
+			"git -c branch.agent-x.merge=refs/heads/x status", "git config set user.name alias"}},
 		{want: "deny", cmds: []string{"git config --remove-section eric-agent", "git config --rename-section eric-agent x",
 			// renaming a section onto alias, include, or safe makes its keys aliases, includes, or safe.directory
 			"git config --rename-section foo alias", "git config rename-section foo include", "git config --rename-section foo safe",
@@ -853,21 +853,21 @@ var cases = map[string][]group{
 			"cd .eric/scratch/2026-01-01-x/demo && git init && git commit -m x",
 			"cd .eric/scratch/2026-01-01-x/wt && git init && git commit -m x",
 			"S=.eric/scratch/2026-01-01-x/new; git init $S && git -C $S commit -m x; git commit -m x"}},
-		// an eric-agent-scratch- branch is the agent's own, so a command that moves only it needs no setting,
+		// an agent- branch is the agent's own, so a command that moves only it needs no setting,
 		// but one that can move another branch still does
-		{setup: func(f *fixture) { f.git(".", "checkout", "-q", "-b", "eric-agent-scratch-x") }, want: "allow", cmds: []string{
+		{setup: func(f *fixture) { f.git(".", "checkout", "-q", "-b", "agent-x") }, want: "allow", cmds: []string{
 			"git commit -m x", "git commit --amend -m x", "git merge feat", "git cherry-pick abc", "git revert abc", "git pull",
 			"git rebase main", "git rebase -i main", "git rebase --onto main a", "git rebase -X theirs main"}},
-		{setup: func(f *fixture) { f.git(".", "checkout", "-q", "-b", "eric-agent-scratch-x") }, want: "deny", cmds: []string{
+		{setup: func(f *fixture) { f.git(".", "checkout", "-q", "-b", "agent-x") }, want: "deny", cmds: []string{
 			"git update-ref refs/heads/main HEAD", "git rebase main feat", "git rebase --onto main a feat",
 			"git subtree add --prefix=x r main", "git commit -m x; git -C sub commit -m x", "git pull . feat:main"}},
 		// the gates read HEAD before the command runs, so a switch earlier in it could commit on another branch
-		{setup: func(f *fixture) { f.git(".", "checkout", "-q", "-b", "eric-agent-scratch-x") }, want: "deny", reason: "own step", cmds: []string{
+		{setup: func(f *fixture) { f.git(".", "checkout", "-q", "-b", "agent-x") }, want: "deny", reason: "own step", cmds: []string{
 			"git switch main && git commit --allow-empty -m x", "git switch main && git merge feat", "git switch main && git cherry-pick abc",
 			"git checkout main && git commit -m x", "git checkout main; git revert abc", "git -C . switch main; git commit -m x",
 			"git symbolic-ref HEAD refs/heads/main && git commit -m x", "git stash branch main && git commit -m x",
 			"git bisect start main && git commit -m x", `cd "$d" && git switch main; cd {repo} && git commit -m x`}},
-		{setup: func(f *fixture) { f.git(".", "checkout", "-q", "-b", "eric-agent-scratch-x") }, want: "allow", cmds: []string{
+		{setup: func(f *fixture) { f.git(".", "checkout", "-q", "-b", "agent-x") }, want: "allow", cmds: []string{
 			"git checkout -- tracked.txt && git commit -m x", "git checkout HEAD tracked.txt && git commit -m x",
 			"git symbolic-ref --short HEAD && git commit -m x", "git -C sub switch main; git commit -m x", "git commit -m x && git switch main"}},
 		{setup: func(f *fixture) {
@@ -875,9 +875,9 @@ var cases = map[string][]group{
 			f.git(".", "checkout", "-q", "-b", "feat")
 		}, want: "deny", reason: "own step", cmds: []string{"git switch main && git commit -m x", "git checkout main && git merge feat"}},
 		// the prefix must start the branch name
-		{setup: func(f *fixture) { f.git(".", "checkout", "-q", "-b", "my-eric-agent-scratch-x") }, want: "deny", cmds: []string{"git commit -m x"}},
+		{setup: func(f *fixture) { f.git(".", "checkout", "-q", "-b", "my-agent-x") }, want: "deny", cmds: []string{"git commit -m x"}},
 		// mid-rebase HEAD is detached, so the branch being rebased names whose branch it is
-		{setup: midRebase("eric-agent-scratch-x"), want: "allow", cmds: []string{"git rebase --continue", "git commit -m x"}},
+		{setup: midRebase("agent-x"), want: "allow", cmds: []string{"git rebase --continue", "git commit -m x"}},
 		{setup: midRebase("feat"), want: "deny", cmds: []string{"git rebase --continue"}},
 		{setup: config(".", "eric-agent.commit", "ask"), want: "ask", cmds: []string{"git commit -m x"}},
 		{setup: func(f *fixture) {
@@ -908,7 +908,7 @@ var cases = map[string][]group{
 		{setup: config("sub", "eric-agent.push", "on"), want: "allow", cmds: []string{"git -C sub push"}},
 		{setup: config("sub", "eric-agent.push", "on"), want: "deny", cmds: []string{"git -C sub push; git push"}},
 		{setup: config(".", "eric-agent.push", "on"), want: "allow", cmds: []string{"git push", "git send-pack origin main",
-			"git subtree push --prefix=x origin main", "git lfs push origin main", "git push origin main -o eric-agent-scratch-note"}},
+			"git subtree push --prefix=x origin main", "git lfs push origin main", "git push origin main -o agent-note"}},
 		// branch mode allows a push only when every ref it updates is a branch other than main or master
 		{setup: pushBranchMode("feat"), want: "allow", cmds: []string{"git push", "git push -u origin", "git push origin feat",
 			"git push -u origin feat", "git push origin HEAD", "git push origin @", "git push origin +feat", "git push origin feat:feat",
@@ -935,7 +935,7 @@ var cases = map[string][]group{
 		{setup: pushBranchMode(""), want: "allow", cmds: []string{"git push origin feat"}},
 		// the gate reads HEAD before the command runs, so a switch earlier in it changes what HEAD pushes
 		{setup: pushBranchMode("feat"), want: "deny", reason: "own step", cmds: []string{"git checkout main && git push origin HEAD",
-			"git switch main && git push", "git switch -c eric-agent-scratch-y && git push"}},
+			"git switch main && git push", "git switch -c agent-y && git push"}},
 		{setup: func(f *fixture) {
 			pushBranchMode("feat")(f)
 			f.git(".", "checkout", "-q", "--detach")
@@ -978,20 +978,24 @@ var cases = map[string][]group{
 			pushBranchMode("feat")(f)
 			config(".", "push.followTags", "true")(f)
 		}, want: "deny", reason: pushRefsUnknownMsg, cmds: []string{"git push origin feat"}},
-		// eric-agent-scratch- branches never leave the machine, even where pushes are on
+		// agent- branches never leave the machine, even where pushes are on
 		{setup: config(".", "eric-agent.push", "on"), want: "deny", reason: "throwaway",
-			cmds: []string{"git push origin eric-agent-scratch-x", "git push origin HEAD:eric-agent-scratch-x", "git push -u origin eric-agent-scratch-x:main",
-				"git push --repo=origin eric-agent-scratch-x"}},
+			cmds: []string{"git push origin agent-x", "git push origin HEAD:agent-x", "git push -u origin agent-x:main",
+				"git push --repo=origin agent-x", "git push origin +agent-x",
+				"git push origin HEAD:refs/heads/agent-x", "git push origin refs/heads/agent-x:x"}},
+		// the prefix must start the branch name
+		{setup: config(".", "eric-agent.push", "on"), want: "allow", cmds: []string{"git push origin fix-agent-mode",
+			"git push origin HEAD:feat/agent-mode"}},
 		// an alias chain longer than the guard follows is unreadable
 		{setup: config(".", "alias.a1", "a2", "alias.a2", "a3", "alias.a3", "a4", "alias.a4", "a5", "alias.a5", "a6", "alias.a6", "push"),
 			want: "deny", cmds: []string{"git a1"}},
 		{setup: func(f *fixture) {
 			config(".", "eric-agent.push", "on")(f)
-			f.git(".", "checkout", "-q", "-b", "eric-agent-scratch-x")
+			f.git(".", "checkout", "-q", "-b", "agent-x")
 		}, want: "deny", reason: "throwaway", cmds: []string{"git push", "git push origin main"}},
 		{setup: func(f *fixture) {
 			config(".", "eric-agent.push", "on")(f)
-			midRebase("eric-agent-scratch-x")(f)
+			midRebase("agent-x")(f)
 		}, want: "deny", reason: "throwaway", cmds: []string{"git push"}},
 	},
 	"block-gh-write": {
@@ -1342,15 +1346,15 @@ var cases = map[string][]group{
 			`rex block close -s "$REX_SESSION" block:1`, "rex window close window:1", "rex server stop", "rex do pane.close",
 			"rex -C studio do client.tab.close", "rex do session.close", "rex do confirm_close_tab", "rex do -b block:1 pane.close",
 			"rex -S 'unix:///Users/eric/Library/Application%20Support/rex/server.sock' kill x", "pkill rex", "killall 'Rex'",
-			"pkill -f 're[x]'", "rex kill eric-agent-scratch-a main", "rex kill agent-x", "rex block close session:1",
-			"rex session kill eric-agent-scratch", "rex kill",
+			"pkill -f 're[x]'", "rex kill agent-a main", "rex kill my-agent-x", "rex block close session:1",
+			"rex session kill agent", "rex kill",
 			// rex api and Lua reach the same actions
 			"rex api call -s main session.destroy", `rex api call block.close '{"block_id":"block:1"}'`, "rex api call server.stop",
 			"rex api call session.close_window", `rex do -e 'rex.call("session.destroy", {session_id="x"})'`, "rex do - < kill.lua"}},
 		{want: "allow", cmds: []string{"rex ls", "rex new x", "rex split --split=right", "rex do popup_closed", "rex do session.select",
 			"rex do -e 'return 1'", "rex -S unix:///tmp/agent.sock kill x", "rex --server=/tmp/agent.sock block close block:1",
-			"rex block inspect block:1", "rex capture -b block:1", "rex kill eric-agent-scratch-popup", "rex kill eric-agent-scratch-a eric-agent-scratch-b",
-			"rex session kill eric-agent-scratch-x", `rex block close -s "$REX_SESSION" eric-agent-scratch-codex`, "rex window close eric-agent-scratch-w",
+			"rex block inspect block:1", "rex capture -b block:1", "rex kill agent-popup", "rex kill agent-a agent-b",
+			"rex session kill agent-x", `rex block close -s "$REX_SESSION" agent-codex`, "rex window close agent-w",
 			"rex api ls", "rex api call session.list", `rex do -e 'return rex.call("session.list")'`}},
 		// a REX_SERVER set on the call names the server as -S does
 		{want: "allow", cmds: []string{"REX_SERVER=unix:///Users/eric/nixos-config/.eric/scratch/x/s1.sock rex server stop",
