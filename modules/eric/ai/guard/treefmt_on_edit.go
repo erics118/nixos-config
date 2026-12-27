@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -34,7 +33,7 @@ func treefmtOnEdit(h *hook) string {
 	}
 	// direnv tracks allowed .envrc files by resolved path, so a symlinked root reads as blocked
 	d = workspace.Real(d)
-	home := os.Getenv("HOME")
+	home := workspace.Home()
 	// roots whose .envrc should not trigger formatting
 	if d == "" || slices.Contains([]string{home, home + "/dev", home + "/dev/other"}, d) {
 		return ""

@@ -363,12 +363,14 @@ func TestSmartPunctNormalizes(t *testing.T) {
 	}
 }
 
-// a program found only as a system copy, such as Apple's make, may be wanted from nixpkgs on purpose
+// a program found only as a system copy, such as Apple's make, may be wanted from nixpkgs on purpose,
+// except one that currentSystem names, such as Apple's sqlite3
 func TestNixShellSkipsSystemCopies(t *testing.T) {
 	for path, want := range map[string]bool{"/usr/bin/make": false, "/bin/ls": false, "/usr/sbin/chown": false,
-		"/sbin/ping": false, "/run/current-system/sw/bin/jq": true, "/opt/homebrew/bin/make": true} {
-		if got := userInstalled(path); got != want {
-			t.Errorf("userInstalled(%q) = %v, want %v", path, got, want)
+		"/sbin/ping": false, "/run/current-system/sw/bin/jq": true, "/opt/homebrew/bin/make": true,
+		"/usr/bin/sqlite3": true, "/usr/sbin/sqlite3": true} {
+		if got := usableCopy(path); got != want {
+			t.Errorf("usableCopy(%q) = %v, want %v", path, got, want)
 		}
 	}
 }
@@ -628,7 +630,8 @@ var cases = map[string][]group{
 			// these search the directory, or the root they name, even at the end of a pipe
 			"cd / && ls | rg --files", "cd / && ls | fd foo", "ls | rg foo /", "for d in /tmp /; do rg x $d; done",
 			// devices, the data volume, a whole mounted volume, and the app and package roots are filesystem-wide too
-			"rg x /dev", "fd x /System/Volumes/Data", "rg x /Volumes/disk", "rg x /opt", "fd x /Applications/"}},
+			"rg x /dev", "fd x /System/Volumes/Data", "rg x /Volumes/disk", "rg x /opt", "fd x /Applications/",
+			"cd / && egrep -r foo", "cd / && fgrep -R foo"}},
 		// .. from a repo in home climbs to home itself
 		{env: map[string]string{"HOME": "{repo}/.."}, want: "deny", cmds: []string{"rg x ..", "fd x ..", "find .. -name x"}},
 		{want: "allow", cmds: []string{`cd "${d:?}" && rg -l GitSignsUpdate .`, `cd "$d" && rg x .`, "cd $dir/sub && rg x .", "cd $d && ls",
@@ -640,8 +643,8 @@ var cases = map[string][]group{
 			`rg -e "$(cat pat)" src`,
 			// a root the guard cannot read is almost never / or ~
 			"rg foo $(dirname a/b)", `find "$(pwd)/src" -name x`,
-			// rg at the end of a pipe reads the pipe when it names no path
-			"cd / && ls | rg foo",
+			// rg at the end of a pipe reads the pipe when it names no path, and grep, egrep, and fgrep do without -r
+			"cd / && ls | rg foo", "cd / && ls | grep foo", "cd / && ls | egrep foo", "cd / && ls | fgrep foo",
 			// env -C or sudo -D to an absolute path moves the search off wherever the unquoted cd went
 			"cd $x && env -C /tmp rg foo", "cd $x && sudo -D /tmp rg foo", "cd $x && env -C /tmp bash -c 'rg foo'"}},
 	},
@@ -705,7 +708,6 @@ var cases = map[string][]group{
 			{"url": "https://www.google.com/search?q=docs.google.com"}, {"url": "https://github.com"}, {"url": "back"},
 			{"url": "https://maps.google.com"}, {"url": "https://example.com/mail.google.com"}}},
 	},
-	// the case table sends no transcript, so no ask can be read. TestUnaskedArtifact covers the rest
 	"block-commit-style": {
 		{want: "allow", cmds: []string{"git commit -m 'fix sketchybar'"}},
 		{want: "deny", reason: "sentences", cmds: []string{"git commit -m 'fix sketchybar\n\nIt broke on 27.2.'"}},
@@ -717,6 +719,7 @@ var cases = map[string][]group{
 			"cp tracked.txt /private/tmp/claude-501/-Users-x/abc/scratchpad/"}},
 		{want: "deny", reason: "new-scratch.sh", files: []string{"/private/tmp/claude-501/s/1/scratchpad/a.py"}, content: "x"},
 	},
+	// the case table sends no transcript, so no ask can be read. TestUnaskedArtifact covers the rest
 	"block-unasked-artifact": {
 		{tool: "mcp__claude-artifacts__publish_version", want: "deny", reason: "do not retry", inputs: []map[string]any{{"content": "x"}}},
 	},
@@ -1319,14 +1322,22 @@ var cases = map[string][]group{
 		{want: "deny", cmds: []string{"tmux -S /private/tmp/tmux-501/default kill-server", `tmux -S "${TMUX%%,*}" kill-session -t main`,
 			"kill $(pgrep tmux)", "pgrep tmux | xargs kill", "tmux respawn-pane -k -t main", "tmux respawn-pane -kt main", "tmux run-shell 'tmux kill-server'",
 			"tmux if-shell true '' kill-server",
+			// --help spares only the tmux command it belongs to, and --help as an option's value is no help
+			`tmux kill-server \; set-option -g @x --help`, `tmux kill-session -t main \; set-environment X --help`,
+			"tmux kill-server ';' list-sessions --help", "tmux set-option -g @x --help ';' kill-server", "tmux kill-session -t --help",
+			// a semicolon at the end of a word also ends a tmux command
+			`tmux killp\; ls`, `tmux killw\;`, "tmux 'killp;' ls", "tmux 'kill-server;' ls --help",
 			// scratch rm kills the tmux and rex sessions inside the folder it trashes
 			"scratch rm", "scratch rm ~/dev/scratch/x", "cd ~/dev/scratch/x && scratch rm"}},
 		{want: "allow", cmds: []string{"scratch", "scratch --help"}},
 		// a --help or --version invocation prints and kills nothing. bare `rex server stop` still denies (below)
 		{want: "allow", cmds: []string{"rex block close --help", "rex server stop --help", "rex window close --help",
-			"rex session kill --help", "rex kill --help", "rex --version", "tmux kill-server --help"}},
+			"rex session kill --help", "rex kill --help", "rex --version", "tmux kill-server --help",
+			"tmux kill-session -t main --help", "tmux set-option -g @x y ';' kill-server --help"}},
 		{want: "allow", cmds: []string{"tmux -L agent kill-server", "tmux -Lagent kill-session -t main", "tmux -S /tmp/s kill-server",
-			"tmux ls", "pkill node", "pkill -u eric node", "pgrep tmux", "tmux -L agent respawn-pane -k -t x", "kill $(pgrep node)"}},
+			"tmux ls", "pkill node", "pkill -u eric node", "pgrep tmux", "tmux -L agent respawn-pane -k -t x", "kill $(pgrep node)",
+			// tmux reads a semicolon inside a word, or one escaped for tmux, as text
+			"tmux send-keys -t s 'a;b' Enter", `tmux send-keys -t s 'killp\;' Enter`}},
 		{want: "deny", cmds: []string{"rex kill main", "rex session kill main", "rex -S narwhal kill main", "rex --timeout 5s kill x",
 			`rex block close -s "$REX_SESSION" block:1`, "rex window close window:1", "rex server stop", "rex do pane.close",
 			"rex -C studio do client.tab.close", "rex do session.close", "rex do confirm_close_tab", "rex do -b block:1 pane.close",
@@ -1702,6 +1713,21 @@ func TestTreefmtOnEditRunsTreefmt(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(dir + "/file.txt"); string(got) != "formatted\n" {
 		t.Errorf("treefmt did not run: file holds %q", got)
+	}
+}
+
+// a $HOME reached through a symlink is still skipped as a root
+func TestTreefmtOnEditSkipsSymlinkedHome(t *testing.T) {
+	dir := direnvRepo(t, "printf \"formatted\\n\" >\"$1\"\n")
+	link := filepath.Join(t.TempDir(), "home")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", link)
+	raw, _ := json.Marshal(map[string]any{"cwd": dir, "tool_input": map[string]any{"file_path": dir + "/file.txt", "content": ""}})
+	run([]string{"post", "claude", "treefmt-on-edit"}, bytes.NewReader(raw), io.Discard, io.Discard)
+	if got, _ := os.ReadFile(dir + "/file.txt"); string(got) != "raw\n" {
+		t.Errorf("treefmt ran in $HOME: file holds %q", got)
 	}
 }
 

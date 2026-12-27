@@ -8,10 +8,6 @@ settings="$root/modules/eric/ai/claude/settings.json"
 repo=$(mktemp -d)
 trap 'rm -rf "$repo"' EXIT
 
-# the harnesses run agent-guard from PATH, so build the working tree's copy first
-(cd "$hooks/../guard" && go build -o "$repo/guard-bin/agent-guard" .)
-PATH=$repo/guard-bin:$PATH
-
 # the hook scripts' own behavior. whether the config files agree is ai/consistency.sh, which checks.nix runs
 tested=()
 skipped=()
@@ -26,14 +22,6 @@ expect_quiet() {
   }
   printf 'ok %s\n' "$name"
 }
-
-# agent-guard runs the checks, whose cases are the go tests in guard/.
-# that a missing agent-guard blocks is ai/consistency.sh's, since the hook commands do it
-jq -cn --arg cwd "$repo" '{cwd:$cwd,tool_input:{command:"rm f"}}' | agent-guard pre claude block-rm | jq -e '.hookSpecificOutput.permissionDecision == "deny"' >/dev/null || {
-  printf 'FAIL agent-guard did not run a check\n'
-  exit 1
-}
-printf 'ok guard runs a check\n'
 
 # a stub tmux names a plain file as the pane's tty, so the test never rings a real bell
 # it shows the pane in window @1, lists $TMUX_CLIENTS as the clients, and logs each set to tmux-set

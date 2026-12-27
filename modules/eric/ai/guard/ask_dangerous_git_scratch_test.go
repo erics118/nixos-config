@@ -96,3 +96,90 @@ func TestScratchCleanupDoesNotAsk(t *testing.T) {
 		}
 	}
 }
+
+// a command that only discards work in a worktree on a scratch branch, or moves only that branch, never asks.
+// the branch read is the linked worktree's own, so the main checkout and a worktree on another branch still ask
+func TestScratchWorktreeDiscardDoesNotAsk(t *testing.T) {
+	f := newFixture(t)
+	// a stash made in the main checkout, which every worktree of the repo shares
+	f.write("tracked.txt", "edit on main\n")
+	f.git(".", "-c", "user.name=test", "-c", "user.email=test@example.invalid", "stash", "push", "-q", "-m", "keep")
+	f.git(".", "worktree", "add", "-q", "-b", "eric-agent-scratch-wt", "wt")
+	f.git(".", "worktree", "add", "-q", "-b", "feature", "feat")
+	f.git(".", "init", "-q", "other")
+
+	run := func(dir, cmd string) outcome {
+		in := map[string]any{"cwd": f.repo + "/" + dir, "tool_name": "Bash", "tool_input": map[string]any{"command": cmd}}
+		return runPreHook(t, "claude", in, "ask-dangerous-git")
+	}
+	for _, tc := range []struct{ dir, cmd string }{
+		{"wt", "git checkout -- tracked.txt"},
+		{"wt", "git checkout tracked.txt"},
+		{"wt", "git checkout HEAD -- tracked.txt"},
+		{"wt", "git restore tracked.txt"},
+		{"wt", "git clean -fd"},
+		{"wt", "git reset --hard"},
+		{"wt", "git reset --hard main"},
+		{"wt", "git checkout -- tracked.txt && git clean -fd && git reset --hard"},
+		{".", "git -C wt checkout -- tracked.txt"},
+		{".", "git -C " + f.repo + "/wt reset --hard"},
+		{".", "cd wt && git reset --hard"},
+	} {
+		if o := run(tc.dir, tc.cmd); !o.empty {
+			t.Errorf("in %q, %q: got %q (%s), want allow", tc.dir, tc.cmd, o.kind, o.reason)
+		}
+	}
+	for _, tc := range []struct{ dir, cmd string }{
+		// the stash is the repo's, shared with the main checkout
+		{"wt", "git stash drop"},
+		{"wt", "git stash clear"},
+		// these reset, delete, or leave a branch other than the scratch one
+		{"wt", "git checkout -B main"},
+		{"wt", "git checkout -f main"},
+		{"wt", "git checkout -f -- tracked.txt"},
+		{"wt", "git switch -C main"},
+		{"wt", "git switch -f main"},
+		{"wt", "git branch -D main"},
+		{"wt", "git rebase main"},
+		{"wt", "git worktree remove --force ../feat"},
+		{"wt", "git reflog expire --all"},
+		{"wt", "git filter-branch"},
+		{"wt", "git replace HEAD main"},
+		// another call can switch the worktree off the scratch branch before the discard runs
+		{"wt", "git switch feature && git reset --hard"},
+		{"wt", "git checkout feature && git checkout -- tracked.txt"},
+		{"wt", "git reset --hard && git switch feature"},
+		{"wt", "gh pr checkout 1 && git reset --hard"},
+		// another repo, or one the guard cannot tell
+		{"wt", "git -C ../other reset --hard"},
+		{"wt", "git reset --hard && git -C .. reset --hard"},
+		{"wt", `git -C "$d" reset --hard`},
+		{"wt", "git --git-dir=../other/.git --work-tree=../other reset --hard"},
+		{"wt", "GIT_DIR=../other/.git git reset --hard"},
+		// were the cd to fail, the reset would run in the main checkout
+		{".", "cd wt; git reset --hard"},
+		// not on a scratch branch
+		{".", "git checkout -- tracked.txt"},
+		{".", "git reset --hard"},
+		{"feat", "git checkout -- tracked.txt"},
+		{"feat", "git restore tracked.txt"},
+		{"feat", "git clean -fd"},
+	} {
+		if o := run(tc.dir, tc.cmd); o.kind != "ask" {
+			t.Errorf("in %q, %q: got %q (%s), want ask", tc.dir, tc.cmd, o.kind, o.reason)
+		}
+	}
+}
+
+// the main checkout put on a scratch branch is no worktree, so a discard there still asks
+func TestScratchDiscardInMainCheckoutAsks(t *testing.T) {
+	f := newFixture(t)
+	f.git(".", "switch", "-q", "-c", "eric-agent-scratch-main")
+	f.write("tracked.txt", "edit\n")
+	for _, cmd := range []string{"git checkout -- .", "git checkout -- tracked.txt", "git restore tracked.txt", "git clean -fd", "git reset --hard"} {
+		in := map[string]any{"cwd": f.repo, "tool_name": "Bash", "tool_input": map[string]any{"command": cmd}}
+		if o := runPreHook(t, "claude", in, "ask-dangerous-git"); o.kind != "ask" {
+			t.Errorf("%q: got %q (%s), want ask", cmd, o.kind, o.reason)
+		}
+	}
+}

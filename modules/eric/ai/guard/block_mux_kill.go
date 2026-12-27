@@ -33,13 +33,17 @@ func blockMuxKill(h *hook) decision {
 
 func killsMuxCall(c shell.Call) bool {
 	a := c.Args()
-	if shell.Info(c.Argv) && (c.Program() == "tmux" || c.Program() == "rex") {
-		return false
-	}
 	switch c.Program() {
 	case "tmux":
-		return !tmuxPrivate(c.Argv) && (slices.ContainsFunc(a, tmuxKill.MatchString) || respawnKills(a))
+		lead := shell.LeadingArgs("tmux", a)
+		if tmuxPrivate(c.Argv) || lead.Has("--help", "--version") == cli.Yes {
+			return false
+		}
+		return slices.ContainsFunc(shell.TmuxCommands(lead.Operands), tmuxKills)
 	case "rex":
+		if shell.Info(c.Argv) {
+			return false
+		}
 		return rexKills(c)
 	case "pkill", "killall":
 		return killsMux(c)
@@ -48,6 +52,15 @@ func killsMuxCall(c shell.Call) bool {
 		return shell.At(a, 0) == "rm"
 	}
 	return false
+}
+
+// tmuxKills reports a tmux command that kills, unless --help among its options makes tmux reject it.
+// an option the guard does not know may take --help as its value, as -t does
+func tmuxKills(cmd []string) bool {
+	if shell.GreedyArgs("tmux "+shell.At(cmd, 0), cmd[min(1, len(cmd)):]).Has("--help", "--version") == cli.Yes {
+		return false
+	}
+	return slices.ContainsFunc(cmd, tmuxKill.MatchString) || respawnKills(cmd)
 }
 
 // rexKills reports a rex call that kills a session, closes a tab or pane, or stops the server.
