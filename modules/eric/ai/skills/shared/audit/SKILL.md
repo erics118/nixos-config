@@ -74,13 +74,17 @@ For each finding the worker returns:
 
 - what and where (`file:line`)
 - severity or effort
-- why it matters with a concrete failure scenario
+- `Owner impact:`, what it does to the project's owner, in a concrete failure scenario
 - the proposed fix
 - regression risk
 - confidence
 
 Run `architecture-review` once over the same scope, alongside the subsystem lanes. Its
 findings span subsystems, so they keep their own section instead of one subsystem owner.
+
+Run one worst-outcome pass over the same scope too: a fresh `auditor`, shown no other findings, whose
+brief asks "what is the worst this could do to its owner?" It tends to find one kind of harm, so it
+adds to the lanes and never replaces one.
 
 Validate every finding against the current code before accepting it.
 
@@ -105,8 +109,8 @@ boundary.
 Done when all of these hold:
 
 - every subsystem has a finding or explicit skip
-- the `architecture-review` report is in
-- each finding has complete evidence / fix / severity / risk
+- the `architecture-review` report and the worst-outcome pass are in
+- each finding has complete evidence / owner impact / fix / severity / risk
 - duplicates and weak claims are removed
 - the repository is unchanged
 
@@ -236,7 +240,7 @@ Rank by what to fix first, and lead with the highest-impact:
 For each, give:
 
 - what and where (`file:line`)
-- why it matters (a concrete failure scenario for a defect)
+- `Owner impact:`, what it does to the owner (a concrete failure scenario for a defect)
 - the fix with rough effort (small / medium / large)
 
 Group note-only items at the end with why they can wait. A note-only item is low value, or a design
