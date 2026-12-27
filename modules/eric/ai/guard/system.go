@@ -34,6 +34,10 @@ func isSwitch(h *hook, c shell.Call, dir string) bool {
 // recipeRuns reports whether the just recipe c names runs a line re matches, from just's dry run in dir.
 // ok is false when there is no dry run to read, and the caller then judges by the recipe's name
 func (h *hook) recipeRuns(c shell.Call, dir string, re *regexp.Regexp) (runs, ok bool) {
+	// --show prints the recipe and runs nothing
+	if first, _, _ := strings.Cut(shell.At(c.Args(), 0), "="); first == "--show" || first == "-s" {
+		return false, true
+	}
 	args, ok := justDryRunArgs(c.Args())
 	if !ok {
 		return false, false

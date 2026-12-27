@@ -1128,7 +1128,9 @@ var cases = map[string][]group{
 	"ask-system-switch": {
 		{want: "ask", cmds: []string{"just switch", "sudo darwin-rebuild switch --flake .", "nixos-rebuild switch", "nh darwin switch",
 			"nh os switch .", "cd sub && just switch", `bash -c "just switch"`}},
-		{want: "allow", cmds: []string{"just build", "nh darwin build", "darwin-rebuild build --flake .", "nix build", `echo "just switch"`}},
+		{want: "allow", cmds: []string{"just build", "nh darwin build", "darwin-rebuild build --flake .", "nix build", `echo "just switch"`,
+			"just --show switch", "just -s switch"}},
+		{want: "ask", cmds: []string{"just --show switch && just switch"}},
 		// the recipe counts by what its dry run runs, not by its name
 		{dir: "jb", want: "allow", cmds: []string{"just switch", "just -fjustfile switch", "just --justfile=justfile switch"}},
 		{setup: func(f *fixture) { f.write("act/justfile", "deploy:\n    nh darwin switch\n") }, dir: "act", want: "ask", cmds: []string{"just deploy"}},

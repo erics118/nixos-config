@@ -121,6 +121,9 @@ func TestScratchWorktreeDiscardDoesNotAsk(t *testing.T) {
 		{"wt", "git reset --hard"},
 		{"wt", "git reset --hard main"},
 		{"wt", "git checkout -- tracked.txt && git clean -fd && git reset --hard"},
+		{"wt", "git rebase main"},
+		{"wt", "git rebase -q --onto main HEAD~1"},
+		{".", "git -C wt rebase main"},
 		{".", "git -C wt checkout -- tracked.txt"},
 		{".", "git -C " + f.repo + "/wt reset --hard"},
 		{".", "cd wt && git reset --hard"},
@@ -140,7 +143,12 @@ func TestScratchWorktreeDiscardDoesNotAsk(t *testing.T) {
 		{"wt", "git switch -C main"},
 		{"wt", "git switch -f main"},
 		{"wt", "git branch -D main"},
-		{"wt", "git rebase main"},
+		{"wt", "git rebase main feature"},
+		{"wt", "git rebase --update-refs main"},
+		{"wt", "git rebase --exec 'git push' main"},
+		{"wt", "git -c rebase.updateRefs=true rebase main"},
+		{"wt", "git switch feature && git rebase main"},
+		{"feat", "git rebase main"},
 		{"wt", "git worktree remove --force ../feat"},
 		{"wt", "git reflog expire --all"},
 		{"wt", "git filter-branch"},
@@ -164,6 +172,58 @@ func TestScratchWorktreeDiscardDoesNotAsk(t *testing.T) {
 		{"feat", "git checkout -- tracked.txt"},
 		{"feat", "git restore tracked.txt"},
 		{"feat", "git clean -fd"},
+	} {
+		if o := run(tc.dir, tc.cmd); o.kind != "ask" {
+			t.Errorf("in %q, %q: got %q (%s), want ask", tc.dir, tc.cmd, o.kind, o.reason)
+		}
+	}
+}
+
+// rebase.updateRefs makes a plain rebase move every branch in its range, not only the scratch one
+func TestScratchRebaseWithUpdateRefsSetAsks(t *testing.T) {
+	f := newFixture(t)
+	f.git(".", "worktree", "add", "-q", "-b", agentScratch+"wt", "wt")
+	in := map[string]any{"cwd": f.repo + "/wt", "tool_name": "Bash", "tool_input": map[string]any{"command": "git rebase main"}}
+	if o := runPreHook(t, "claude", in, "ask-dangerous-git"); !o.empty {
+		t.Errorf("unset: got %q (%s), want allow", o.kind, o.reason)
+	}
+	f.git(".", "config", "rebase.updateRefs", "true")
+	if o := runPreHook(t, "claude", in, "ask-dangerous-git"); o.kind != "ask" {
+		t.Errorf("set: got %q (%s), want ask", o.kind, o.reason)
+	}
+}
+
+// a repo of its own inside a dated scratch folder is throwaway, so nothing done to it asks.
+// the repo around it, and a worktree of a real repo put there, still ask
+func TestScratchRepoDoesNotAsk(t *testing.T) {
+	f := newFixture(t)
+	const dir = ".eric/scratch/2026-12-27-x"
+	f.git(".", "init", "-q", dir+"/clone")
+	f.git(".", "worktree", "add", "-q", "-b", "feature", dir+"/feat")
+	f.write(dir+"/plain/a.txt", "a\n")
+
+	run := func(dir, cmd string) outcome {
+		in := map[string]any{"cwd": f.repo + "/" + dir, "tool_name": "Bash", "tool_input": map[string]any{"command": cmd}}
+		return runPreHook(t, "claude", in, "ask-dangerous-git")
+	}
+	for _, tc := range []struct{ dir, cmd string }{
+		{dir + "/clone", "git reset -q --hard HEAD~1"},
+		{dir + "/clone", "git clean -fd ."},
+		{dir + "/clone", "git rebase main"},
+		{".", "cd " + dir + "/clone && git reset --hard"},
+		{".", "git -C " + dir + "/clone reset --hard"},
+		{dir + "/plain", "git init -q r && cd r && git reset --hard"},
+	} {
+		if o := run(tc.dir, tc.cmd); !o.empty {
+			t.Errorf("in %q, %q: got %q (%s), want allow", tc.dir, tc.cmd, o.kind, o.reason)
+		}
+	}
+	for _, tc := range []struct{ dir, cmd string }{
+		{dir + "/plain", "git reset --hard"},
+		{dir + "/feat", "git reset --hard"},
+		{".", "cd " + dir + "/clone; git reset --hard"},
+		{".", "git -C " + dir + "/clone reset --hard && git reset --hard"},
+		{dir + "/clone", "git -C " + f.repo + " reset --hard"},
 	} {
 		if o := run(tc.dir, tc.cmd); o.kind != "ask" {
 			t.Errorf("in %q, %q: got %q (%s), want ask", tc.dir, tc.cmd, o.kind, o.reason)

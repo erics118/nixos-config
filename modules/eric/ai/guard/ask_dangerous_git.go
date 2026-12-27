@@ -25,7 +25,7 @@ func askDangerousGit(h *hook) decision {
 		if c.GitElsewhere() || h.configOverride().kind != allow {
 			repo = ""
 		}
-		if !autonomousRepo(repo) && !(ok && (scratchCleanup(r, repo) || h.scratchDiscard(i, r, repo))) {
+		if !autonomousRepo(repo) && !(ok && (scratchCleanup(r, repo) || h.scratchRepo(c, repo) || h.scratchDiscard(i, r, repo))) {
 			return ask("This git command rewrites history or discards uncommitted work. Approve it, or run it yourself.")
 		}
 	}
@@ -60,6 +60,26 @@ func scratchCleanup(r cli.Result, repo string) bool {
 	return false
 }
 
+// scratchRepo reports a call that runs in a repo of its own inside a scratch folder, there already or made by the command.
+// a linked worktree there shares its branches with a real repo, so it does not count
+func (h *hook) scratchRepo(c shell.Call, repo string) bool {
+	if repo == "" {
+		return false
+	}
+	if h.inNewRepo(c) {
+		return true
+	}
+	top := workspace.GitOut(repo, "rev-parse", "--show-toplevel")
+	return (c.SureDir() || c.NamesRepo()) && inScratchFolder.MatchString(top) && !linkedWorktree(repo)
+}
+
+// movesOtherRefs reports a rebase that can move a branch other than the checked-out one, or run commands of its own
+func movesOtherRefs(r cli.Result, repo string) bool {
+	return !headOnly(r) || r.Has("--update-refs", "-x", "--exec").Possible() ||
+		slices.ContainsFunc(shell.Settings(r), func(s shell.GitSetting) bool { return s.Key == "rebase.updaterefs" }) ||
+		workspace.GitOut(repo, "config", "--type=bool", "--get", "rebase.updateRefs") == "true"
+}
+
 // scratchDiscard reports h.calls[i] discarding work only in a worktree on a scratch branch, or moving only that branch.
 // a cd that can fail, or another call that can switch branches, may run it on another branch
 func (h *hook) scratchDiscard(i int, r cli.Result, repo string) bool {
@@ -67,6 +87,10 @@ func (h *hook) scratchDiscard(i int, r cli.Result, repo string) bool {
 	// a checkout with these can reset, make, or leave a branch
 	case "checkout":
 		if r.Has("-f", "--force", "-b", "-B", "--orphan").Possible() {
+			return false
+		}
+	case "rebase":
+		if repo == "" || movesOtherRefs(r, repo) {
 			return false
 		}
 	case "restore", "clean", "reset":
