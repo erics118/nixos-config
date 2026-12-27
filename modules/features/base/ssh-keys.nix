@@ -19,9 +19,10 @@ let
   };
 
   shared = {
+    # turtle is on the public internet, so its key opens no host
     users.users.eric.openssh.authorizedKeys.keys = lib.mapAttrsToList (
       name: host: "${host.userKey} eric@${name}"
-    ) hosts;
+    ) (removeAttrs hosts [ "turtle" ]);
 
     # by the tailnet name the private ssh config connects with, plus the trailing-dot form tailscale ssh uses
     programs.ssh.knownHosts = lib.mapAttrs (name: host: {
