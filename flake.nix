@@ -71,12 +71,6 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
-    wezterm-src = {
-      url = "github:erics118/wezterm/main?dir=nix";
-      # keeps its own nixpkgs to match the build in the erics118-wezterm cache
-      # flake-edit.toml stops the formatter adding a follows
-    };
-
     goku-src = {
       url = "github:erics118/GokuRakuJoudo";
       inputs.nixpkgs.follows = "nixpkgs";

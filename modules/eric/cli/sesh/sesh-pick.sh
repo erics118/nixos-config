@@ -41,7 +41,7 @@ tab_on_tty() {
   [[ -n $tab ]] && printf '%s\n' "$tab"
 }
 
-# hands a pick to wezterm's projects menu code, which focuses the tab and window that show it or opens a new tab (see wezterm/bar.lua open_project).
+# hands a pick to wezterm, which focuses the tab and window that show it or opens a new tab (see wezterm/bar.lua open_project).
 # it goes as a user variable written to a wezterm pane's tty, and the nonce makes each pick a new value
 hand_off() {
   [[ -w $1 ]] || return 0
