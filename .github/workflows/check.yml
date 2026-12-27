@@ -67,7 +67,7 @@ jobs:
         with:
           name: erics118
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
-          extraPullNames: nix-community,numtide,devenv,catppuccin,erics118-wezterm
+          extraPullNames: nix-community,numtide,devenv,catppuccin
           # only main and lock-update prs push, so a pr branch can't put unreviewed builds in front of every host
           # lock-update prs auto-merge unreviewed, so pushing them here fills the cache before hosts pull main
           # a fix pushed to one by erics118 still pushes
@@ -125,7 +125,7 @@ jobs:
       - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: erics118
-          extraPullNames: nix-community,numtide,devenv,catppuccin,erics118-wezterm
+          extraPullNames: nix-community,numtide,devenv,catppuccin
           skipPush: true
 
       # continue-on-error so a failed diff still posts the other hosts' diffs
