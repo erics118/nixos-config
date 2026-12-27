@@ -24,8 +24,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {host: narwhal, os: ubuntu-26.04, system: x86_64-linux}
-          - {host: turtle, os: ubuntu-26.04-arm, system: aarch64-linux}
+          - host: narwhal
+            os: ubuntu-26.04
+            system: x86_64-linux
+          - host: turtle
+            os: ubuntu-26.04-arm
+            system: aarch64-linux
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     permissions:
