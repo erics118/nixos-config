@@ -168,7 +168,7 @@ case ${1:-} in
       set -- "$@" "$h"
     fi
   done
-  # every host at once, each cut off after 3s so a hung one cannot hold up the projects menu
+  # every host at once, each cut off after 3s so a hung one cannot hold up the rest
   while IFS= read -r h; do
     [[ -n $h ]] && timeout 3 "$0" --sessions-of "$h" &
   done < <(printf '%s\n' "$@" | sort -u)

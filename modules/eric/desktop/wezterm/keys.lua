@@ -172,7 +172,8 @@ local function popup_key(kind, tmux_keys)
         end
         hide_cursor_briefly(pane)
         if owner == "local-tmux" then
-            wezterm.background_child_process({ "tmux-popup", kind, pane:get_tty_name() })
+            -- a login shell, since the gui on macos has launchd's PATH, which lacks tmux-popup and tmux
+            wezterm.background_child_process({ "zsh", "-lc", 'exec tmux-popup "$@"', "_", kind, pane:get_tty_name() })
         else
             window:perform_action(act.SendString(tmux_keys), pane)
         end
@@ -180,19 +181,8 @@ local function popup_key(kind, tmux_keys)
 end
 map("j", { MOD }, popup_key("scratch", "\x1b\x0a"))
 map("e", { MOD }, popup_key("files", "\x1b\x19"))
--- cmd-k opens the native projects menu (see bar.lua), and elsewhere tmux's session picker on prefix S.
--- bar.lua requires this file, so it is required here only when the key fires
-if is_mac then
-    map(
-        "k",
-        { MOD },
-        wezterm.action_callback(function(window, pane)
-            require("bar").show_projects(window, pane)
-        end)
-    )
-else
-    map("k", { MOD }, to_tmux("S"))
-end
+-- tmux's session picker on prefix S
+map("k", { MOD }, to_tmux("S"))
 map("p", { MOD }, popup_key("projects", "\x1b\x10"))
 -- tmux prefix, sent unchecked so it also reaches tmux over plain ssh
 map("s", { MOD }, act.SendString("\x02"))

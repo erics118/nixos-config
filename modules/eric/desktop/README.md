@@ -15,7 +15,7 @@
 
 ## Forks
 
-sketchybar, yabai, smhkd, goku, front, mosh, and wezterm come from personal forks or source pins
+sketchybar, yabai, smhkd, goku, front, and mosh come from personal forks or source pins
 in `modules/overlays/`.
 
 ## Manual tools

@@ -3,19 +3,13 @@ local keys = require("keys")
 local act = wezterm.action
 
 -- each alert's colour, catppuccin mocha red, peach, green and blue as tmux's @session-alert has them
--- (see tmux/alerts.conf), the SF Symbol the native toolbar shows it as, and the nerd font glyph the drawn tab bar shows
+-- (see tmux/alerts.conf), and the nerd font glyph its tab shows
 local alerts = {
-    fail = { colour = "#f38ba8", symbol = "xmark.circle.fill", glyph = "\u{f057}" },
-    bell = { colour = "#fab387", symbol = "bell.fill", glyph = "\u{f0f3}" },
-    ok = { colour = "#a6e3a1", symbol = "checkmark.circle.fill", glyph = "\u{f058}" },
-    activity = { colour = "#89b4fa", symbol = "circle.fill", glyph = "\u{f111}" },
+    fail = { colour = "#f38ba8", glyph = "\u{f057}" },
+    bell = { colour = "#fab387", glyph = "\u{f0f3}" },
+    ok = { colour = "#a6e3a1", glyph = "\u{f058}" },
+    activity = { colour = "#89b4fa", glyph = "\u{f111}" },
 }
-
--- the native toolbar's status icon for an alert, or an empty one that keeps its slot
-local function alert_icon(alert)
-    local known = alert and alerts[alert]
-    return known and { symbol = known.symbol, color = known.colour } or {}
-end
 
 local M = {}
 
@@ -59,21 +53,13 @@ local function merge(base, over)
     return base
 end
 
--- the native toolbar shows the tabs on macos (see apply_to_config)
-local native = require("platform").is_mac
-
 -- conforming to https://github.com/wez/wezterm/commit/e4ae8a844d8feaa43e1de34c5cc8b4f07ce525dd
 -- exporting an apply_to_config function, which sets the tab bar options on the config
 M.apply_to_config = function(c, opts)
     merge(config, opts or {})
 
-    -- set wezterm config options according to the merged config.
-    -- the native toolbar, alignment and tab shape options exist only in the erics118/wezterm fork.
-    -- macos shows the tabs in its native toolbar, and other platforms draw centered pills
-    c.macos_native_tab_bar = true
+    -- set wezterm config options according to the merged config
     c.use_fancy_tab_bar = true
-    c.fancy_tab_bar_alignment = "Center"
-    c.fancy_tab_bar_tab_shape = "Pill"
     c.tab_bar_at_bottom = config.position == "bottom"
     c.tab_max_width = config.max_width
     c.show_new_tab_button_in_tab_bar = false
@@ -176,8 +162,8 @@ end
 
 -- custom tab bar
 wezterm.on("format-tab-title", function(tab, _, _, conf, hover, max_width)
-    -- the fancy tab bar fills each pill with the title's first background.
-    -- catppuccin mocha surface0 marks the active pill, half of it a hovered one, and the rest stay clear
+    -- the fancy tab bar fills each tab with the title's first background.
+    -- catppuccin mocha surface0 marks the active tab, half of it a hovered one, and the rest stay clear
     local bg = "rgba(0, 0, 0, 0)"
     if tab.is_active then
         bg = "#313244"
@@ -222,17 +208,15 @@ wezterm.on("format-tab-title", function(tab, _, _, conf, hover, max_width)
     tab_title = M.display_title(tab_title)
     title = title:gsub("{pane_count}", pane_count)
 
-    -- a tab's alert shows as its glyph before the title, in the alert's colour.
-    -- the native toolbar shows it as a status icon instead (see update-status)
+    -- a tab's alert shows as its glyph before the title, in the alert's colour
     local icon = ""
-    if not native and alert and alerts[alert] then
+    if alert and alerts[alert] then
         icon = alerts[alert].glyph .. " "
     end
 
-    -- columns besides the title: the format minus the 11 of "{tab_title}", plus 2 for the padding spaces and the icon.
-    -- the native toolbar fades a long title itself, so it gets the whole title
+    -- columns besides the title: the format minus the 11 of "{tab_title}", plus 2 for the padding spaces and the icon
     local filler_width = wezterm.column_width(title) - 11 + 2 + wezterm.column_width(icon)
-    if not native and (wezterm.column_width(tab_title) + filler_width) > max_width then
+    if (wezterm.column_width(tab_title) + filler_width) > max_width then
         -- 1 for ellipsis
         -- floored at 0, since truncate_right errors on a negative width when a tab is narrower than its fixed parts
         local new_title_width = math.max(0, max_width - filler_width - 1)
@@ -243,16 +227,9 @@ wezterm.on("format-tab-title", function(tab, _, _, conf, hover, max_width)
         return tab_title
     end)
 
-    -- the native toolbar pads and colours the title itself, so it gets no padding or base colours
-    if not native then
-        title = " " .. title .. " "
-    end
-    local base = native and {} or { { Background = { Color = bg } }, { Foreground = { Color = fg } } }
+    title = " " .. title .. " "
 
-    local res = {}
-    for _, item in ipairs(base) do
-        table.insert(res, item)
-    end
+    local res = { { Background = { Color = bg } }, { Foreground = { Color = fg } } }
 
     if icon ~= "" then
         table.insert(res, { Foreground = { Color = alerts[alert].colour } })
@@ -265,20 +242,8 @@ wezterm.on("format-tab-title", function(tab, _, _, conf, hover, max_width)
     return res
 end)
 
--- tools run by name, since the gui adopts the login shell's PATH (see the fork's adopt_login_shell_path)
-local function lines(args)
-    local ok, out = wezterm.run_child_process(args)
-    local result = {}
-    if ok then
-        for line in out:gmatch("[^\n]+") do
-            table.insert(result, line)
-        end
-    end
-    return result
-end
-
 -- the session a pane shows and its host, nil for this machine, or nil outside tmux.
--- it comes from the title tmux sets on every host, so no tmux process runs per update
+-- it comes from the title tmux sets on every host
 local function pane_session(pane)
     local _, title = title_marker(strip_mosh(pane:get_title()))
     local session, host, _, tagged = split_tmux_title((title:gsub("^%[%d+%] ", "")))
@@ -287,207 +252,57 @@ local function pane_session(pane)
     end
 end
 
--- every pane that shows a session, in any tab or window, keyed by "host:session" with an empty host for this machine.
+-- the pane that shows this machine's session, in any tab or window, and its window.
 -- it checks every pane, as sesh-pick does before handing a pick here, so a session in an inactive split is still found
-local function open_tabs()
-    local open = {}
+local function find_session(name)
     for _, mux_window in ipairs(wezterm.mux.all_windows()) do
         for _, tab in ipairs(mux_window:tabs()) do
             for _, pane in ipairs(tab:panes()) do
-                -- a pane closing mid-update raises
+                -- a pane closing mid-search raises
                 local ok, session, host = pcall(pane_session, pane)
-                if ok and session then
-                    open[(host or "") .. ":" .. session] = { pane = pane, window = mux_window }
+                if ok and session == name and not host then
+                    return pane, mux_window
                 end
             end
         end
     end
-    return open
-end
-
--- this machine's and other hosts' sessions from the last time the menu opened, as host, name and alert.
--- a status update only reuses them, so it runs no process after the first
-local local_sessions
-local remote_sessions = {}
-
-local function fetch_local()
-    local rows = {}
-    for _, line in ipairs(lines({ "timeout", "1", "tmux-sessions" })) do
-        local name, alert = line:match("^(.-)\t(.*)$")
-        if name then
-            table.insert(rows, { name = name, alert = alert })
-        end
-    end
-    local_sessions = rows
-end
-
-local function fetch_remote(open)
-    local hosts, seen = {}, {}
-    for key in pairs(open) do
-        local host = key:match("^(.-):")
-        if host ~= "" and not seen[host] then
-            seen[host] = true
-            table.insert(hosts, host)
-        end
-    end
-    local rows = {}
-    for _, line in ipairs(lines({ "rtmux", "--sessions", table.unpack(hosts) })) do
-        local host, name, alert = line:match("^(.-)\t(.-)\t(.*)$")
-        if host then
-            table.insert(rows, { host = host, name = name, alert = alert })
-        end
-    end
-    table.sort(rows, function(a, b)
-        return a.host .. ":" .. a.name < b.host .. ":" .. b.name
-    end)
-    remote_sessions = rows
-end
-
--- the label's icon takes a colour while the leader or a key table is active, catppuccin mocha
--- blue for the leader, mauve for copy mode, yellow for search, and teal for any other table
-local mode_colours = { leader = "#89b4fa", copy_mode = "#cba6f7", search_mode = "#f9e2af", other = "#94e2d5" }
-
-local function mode_colour(window)
-    local key_table = window:active_key_table()
-    if key_table then
-        return mode_colours[key_table] or mode_colours.other
-    elseif window:leader_is_active() then
-        return mode_colours.leader
-    end
-end
-
--- the native toolbar's label is the projects menu: the pane's session over its host, or outside tmux "Projects", dimmed, over this host.
--- its menu lists this machine's sessions, then each other host's
-local function update_label(window, pane)
-    local open = open_tabs()
-    -- a pane closing mid-update raises, and the next update fills the label
-    local ok, label, host = pcall(pane_session, pane)
-    if not ok then
-        return
-    end
-    local current = label and (host or "") .. ":" .. label
-    local dimmed = label == nil
-    -- a checkmark marks the session this tab shows, and a dash one another tab shows
-    local menu = {}
-    local function add(row_host, name, alert)
-        local key = (row_host or "") .. ":" .. name
-        table.insert(menu, {
-            id = "session:" .. key,
-            title = name,
-            checked = key == current,
-            mixed = open[key] ~= nil,
-            icon = alert_icon(alert),
-        })
-    end
-    -- each host is a section: its name as a header, and a separator before the next host
-    table.insert(menu, { title = wezterm.hostname(), header = true })
-    -- the config loads where no process can run, so the first update fills the rows
-    if not local_sessions then
-        fetch_local()
-    end
-    for _, row in ipairs(local_sessions) do
-        add(nil, row.name, row.alert)
-    end
-    local last_host
-    for _, row in ipairs(remote_sessions) do
-        if row.host ~= last_host then
-            table.insert(menu, { title = "" })
-            table.insert(menu, { title = row.host, header = true })
-            last_host = row.host
-        end
-        add(row.host, row.name, row.alert)
-    end
-    window:set_toolbar_label({
-        symbol = "rectangle.stack",
-        symbol_color = mode_colour(window),
-        title = label or "Projects",
-        subtitle = host or wezterm.hostname(),
-        dimmed = dimmed,
-        menu = menu,
-    })
 end
 
 -- a session goes to the tab that shows it, or opens in a new tab, so each tab keeps one session.
--- host is nil for this machine, and target is what t connects to, the session's name unless given
-local function open_project(window, pane, host, name, target)
-    local found = open_tabs()[(host or "") .. ":" .. name]
+-- target is what t connects to
+local function open_project(window, pane, name, target)
+    local found, mux_window = find_session(name)
     if found then
-        found.pane:activate()
+        found:activate()
         -- a window in another workspace has no gui window
-        local gui = found.window:gui_window()
+        local gui = mux_window:gui_window()
         if gui then
             gui:focus()
         end
         return
     end
     -- SESH_PICK_IN_PLACE makes sesh-pick connect here instead of handing the pick back (see sesh/sesh-pick.sh go)
-    local args = host and { "zsh", "-lc", 'rtmux -- "$1" "$2"; exec zsh -l', "_", host, name }
-        or { "zsh", "-lc", 'SESH_PICK_IN_PLACE=1 t "$1"; exec zsh -l', "_", target or name }
+    local args = { "zsh", "-lc", 'SESH_PICK_IN_PLACE=1 t "$1"; exec zsh -l', "_", target }
     window:perform_action(act.SpawnCommandInNewTab({ domain = "DefaultDomain", args = args }), pane)
 end
-
-wezterm.on("toolbar-menu-item", function(window, pane, id)
-    local host, name = id:match("^session:(.-):(.*)$")
-    if name then
-        open_project(window, pane, host ~= "" and host or nil, name)
-    end
-end)
 
 -- sesh-pick hands a local pick here as name, target and a nonce (see sesh/sesh-pick.sh)
 wezterm.on("user-var-changed", function(window, pane, var, value)
     if var == "open_project" then
         local name, target = value:match("^(.-)\t([^\t]*)")
         if name then
-            open_project(window, pane, nil, name, target)
+            open_project(window, pane, name, target)
         end
     end
 end)
 
--- cmd-k or a press on the label: fetch every host's sessions, then open the projects menu
-function M.show_projects(window, pane)
-    fetch_local()
-    fetch_remote(open_tabs())
-    update_label(window, pane)
-    window:show_toolbar_menu()
-end
-
--- the fork's toolbar-label-pressed runs before the menu opens, and false keeps it from opening with stale rows
-wezterm.on("toolbar-label-pressed", function(window, pane)
-    M.show_projects(window, pane)
-    return false
-end)
-
--- each native tab's status icon, by tab index.
--- a tab whose pane is closing mid-update raises, and keeps an empty icon until the next update
-local function update_tab_status(window)
-    local active_id = window:active_tab():tab_id()
-    local icons = {}
-    for _, tab in ipairs(window:mux_window():tabs()) do
-        local ok, alert = pcall(function()
-            return tab_alert(tab:tab_id(), strip_mosh(tab:active_pane():get_title()), tab:tab_id() == active_id)
-        end)
-        table.insert(icons, alert_icon(ok and alert or nil))
-    end
-    window:set_toolbar_tab_status(icons)
-end
-
-wezterm.on("update-status", function(window, pane)
-    if native then
-        update_label(window, pane)
-        update_tab_status(window)
-    end
+wezterm.on("update-status", function(window)
     local leader_cfg, mode_cfg = config.indicator.leader, config.indicator.mode
     local active_kt = window:active_key_table() ~= nil
     local show = leader_cfg.enabled or (active_kt and mode_cfg.enabled)
 
-    -- the right side on macos, since the traffic lights take the left of the bar.
-    -- a window keeps its status until it is replaced, so the other side is cleared
-    local function set_status(text)
-        window:set_right_status(native and text or "")
-        window:set_left_status(native and "" or text)
-    end
     if not show then
-        set_status("")
+        window:set_left_status("")
         return
     end
 
@@ -519,7 +334,7 @@ wezterm.on("update-status", function(window, pane)
     end
 
     -- the leader sits on the outer edge of the bar
-    set_status(native and mode .. leader or leader .. mode)
+    window:set_left_status(leader .. mode)
 end)
 
 return M
