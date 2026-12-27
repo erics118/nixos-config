@@ -60,6 +60,7 @@
           coreutils
           gnused
           gawk
+          gnugrep
 
           # cli tools
           terminal-notifier

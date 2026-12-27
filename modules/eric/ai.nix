@@ -119,6 +119,7 @@
         context7Mcp
         cornellConfluenceMcp
         tex-math-render
+        uv
       ];
     };
 }

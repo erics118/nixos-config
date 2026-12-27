@@ -47,6 +47,15 @@ vim.api.nvim_create_autocmd("FileType", {
     end,
 })
 
+vim.api.nvim_create_autocmd("User", {
+    desc = "Open the pdf after the first compile and leave reloading it to skim",
+    group = vim.api.nvim_create_augroup("UserLatexSkimReload", { clear = true }),
+    pattern = "VimtexEventInitPost",
+    -- skim reloads a changed pdf itself (skim.nix), and vimtex's skim viewer would reload it a second time
+    -- the viewer template's callback only opens the pdf once
+    command = "let b:vimtex.viewer.compiler_callback = vimtex#view#_template#new({}).compiler_callback",
+})
+
 return {
     -- skim inverse search runs VimtexInverseSearch headlessly before any tex buffer opens, so the command loads it too
     "vimtex",
