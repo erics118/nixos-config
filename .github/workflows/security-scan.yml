@@ -1,7 +1,8 @@
 name: security-scan
 
-# scan what each host runs for known cves, and have claude judge only the ones no earlier run settled
-# a serious one alerts eric's phone, and opens a nixpkgs update for eric to merge if a fix is out
+# scan what the servers run for known cves, and have claude judge the ones no earlier run judged
+# a serious one alerts eric's phone and opens a nixpkgs update for eric to merge
+# logs and artifacts are public here, so findings and verdicts leave a job only encrypted
 
 on:
   schedule:
@@ -13,14 +14,18 @@ concurrency:
 
 permissions: {}
 
+defaults:
+  run:
+    shell: bash # adds pipefail
+
 jobs:
   scan:
     strategy:
+      fail-fast: false
       matrix:
-        os:
-          - ubuntu-26.04
-          - ubuntu-26.04-arm
-          - macos-26
+        include:
+          - {host: narwhal, os: ubuntu-26.04, system: x86_64-linux}
+          - {host: turtle, os: ubuntu-26.04-arm, system: aarch64-linux}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     permissions:
@@ -57,33 +62,39 @@ jobs:
 
       # vulnxscan joins vulnix and grype, which each miss cves the other finds, and drops the ones nixpkgs patched
       # osv is skipped, since it matches a bare name against every ecosystem, such as npm
+      # the ntfy token is also the key, since only the triage job, which holds it anyway, has to read this
       - run: |
-          system=$(nix eval --impure --raw --expr builtins.currentSystem)
-          mkdir scan
-          for check in $(nix eval --raw ".#checks.$system" --apply 'c: toString (builtins.filter (n: builtins.match "(nixos|darwin)-.*" n != null) (builtins.attrNames c))'); do
-            nix shell --inputs-from . nixpkgs#sbomnix --command \
-              vulnxscan "$(nix build --no-link --print-out-paths ".#checks.$system.$check")" --skip-osv --out "scan/${check#*-}.csv"
-          done
+          : "${KEY:?the NTFY_GITHUB_TOKEN secret is missing}"
+          system=$(nix build --no-link --print-out-paths ".#checks.$SYSTEM.nixos-$HOST")
+          nix shell --inputs-from . nixpkgs#sbomnix --command \
+            vulnxscan "$system" --skip-osv --out "$RUNNER_TEMP/$HOST.csv" >/dev/null 2>&1 || {
+            echo "vulnxscan failed. its output is hidden, since this log is public"
+            exit 1
+          }
+          openssl enc -aes-256-cbc -pbkdf2 -pass env:KEY -in "$RUNNER_TEMP/$HOST.csv" -out "$HOST.csv.enc"
+        env:
+          HOST: ${{ matrix.host }}
+          SYSTEM: ${{ matrix.system }}
+          KEY: ${{ secrets.NTFY_GITHUB_TOKEN }}
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: scan-${{ matrix.os }}
-          path: scan/
+          name: scan-${{ matrix.host }}
+          path: ${{ matrix.host }}.csv.enc
 
   triage:
     needs: scan
+    # one host's broken scan doesn't hold up the other
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
-    # claude's step gets neither permission, and its answer stays in this job
-    # artifacts and job outputs are public here, and the answer says how a host can be attacked
+    timeout-minutes: 120
     permissions:
       contents: read
-      actions: write # read the last run's artifact, start update-flake-lock.yml
+      actions: write # read the last verdicts, start update-flake-lock.yml. claude's step has no token for it
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          path: main
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -91,73 +102,66 @@ jobs:
           merge-multiple: true
           path: scan
 
-      # with no earlier list, or one past its 90 days, claude judges every finding again
-      # a fork's pull request can run its own copy of this workflow, so only these two events count
-      - id: new
+      # a fork's pull request can upload an artifact of the same name, so only main's count
+      # a failed request stops here. only a missing artifact or a changed key starts over
+      - id: load
         run: |
-          last=$(gh run list --workflow security-scan.yml --branch main --status success --json databaseId,event \
-            --jq 'map(select(.event == "schedule" or .event == "workflow_dispatch"))[0].databaseId // empty')
-          [ -z "$last" ] || gh run download "$last" --name known --dir known || true
-          [ -f known/known.json ] || { mkdir -p known && echo '{}' >known/known.json; }
-          channel=$(curl -sSf -o /dev/null -w '%{redirect_url}' https://channels.nixos.org/nixos-unstable/nixexprs.tar.zst)
-          python3 main/.github/new-findings.py known/known.json "$channel" scan/*.csv >scan/new.json
-          echo "count=$(jq length scan/new.json)" | tee -a "$GITHUB_OUTPUT"
-          echo "channel=$channel" >>"$GITHUB_OUTPUT"
+          : "${KEY:?the NTFY_GITHUB_TOKEN secret is missing}"
+          for file in scan/*.enc; do
+            openssl enc -d -aes-256-cbc -pbkdf2 -pass env:KEY -in "$file" -out "${file%.enc}"
+          done
+          run=$(gh api --paginate "repos/$GH_REPO/actions/artifacts?name=verdicts&per_page=100" --jq '.artifacts[]
+            | select(.expired | not) | .workflow_run
+            | select(.head_branch == "main" and .head_repository_id == .repository_id) | .id' | sort -n | tail -n 1)
+          mkdir state
+          echo '{}' >state/verdicts.json
+          if [ -n "$run" ]; then
+            gh run download "$run" --name verdicts --dir state
+            if openssl enc -d -aes-256-cbc -pbkdf2 -pass env:KEY -in state/verdicts.enc | jq . >state/old.json; then
+              mv state/old.json state/verdicts.json
+            fi
+          fi
         env:
+          KEY: ${{ secrets.NTFY_GITHUB_TOKEN }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
 
-      - if: steps.new.outputs.count != '0'
-        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
 
-      - if: steps.new.outputs.count != '0'
-        working-directory: main
-        run: |
-          newest="sh $GITHUB_WORKSPACE/main/.github/newest-nixpkgs.sh"
-          sed "s|NEWEST_NIXPKGS|$newest|g" .github/triage.md >../scan/prompt.md
-          sh .github/claude.sh ../scan/prompt.md "$SCHEMA" 150 "$newest" ../scan >../scan/answer.json
+      - run: |
+          nixpkgs=$(nix flake prefetch --json https://channels.nixos.org/nixos-unstable/nixexprs.tar.zst | jq -r .storePath)
+          python3 .github/triage.py state "$nixpkgs" scan/*.csv
         env:
-          SCHEMA: >-
-            {"type": "object", "required": ["serious"], "properties": {"serious": {"type": "array", "items": {"type": "object", "required": ["id", "package", "fixed", "reason"], "properties": {"id": {"type": "string"}, "package": {"type": "string"}, "fixed": {"type": "boolean"}, "reason": {"type": "string"}}}}}}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
 
-      # an id and package that are not in new.json drop out of the join
-      # one that waits for a fix alerts again only once the fix is out
-      - if: steps.new.outputs.count != '0'
-        run: |
-          jq --slurpfile answer scan/answer.json '[.[] as $n | $answer[0].serious[]
-            | select(.id == $n.id and .package == $n.package) | $n + { fixed, reason }]' scan/new.json >scan/serious.json
-          jq --slurpfile new scan/new.json --slurpfile serious scan/serious.json --arg channel "$CHANNEL" '
-            def known($value): map(.id + " " + .package + " " + (.hosts | keys[]) | { key: ., $value }) | from_entries;
-            . + ($new[0] | known(null)) + ($serious[0] | map(select(.fixed | not)) | known($channel))' known/known.json >scan/known.json
-          mv scan/known.json known/known.json
-
-          jq '[.[] | select(.fixed or (.waiting | not))]' scan/serious.json >scan/alert.json
-          [ "$(jq length scan/alert.json)" != 0 ] || exit 0
-          url=$(jq -r '"https://nvd.nist.gov/vuln/detail/\(.[0].id)"' scan/alert.json)
-          title="serious vulnerability, no fix out yet"
-          if jq -e 'any(.fixed)' scan/alert.json >/dev/null; then
-            gh workflow run update-flake-lock.yml --ref main -f input=nixpkgs
-            url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pulls?q=is:open+head:update-flake-lock-nixpkgs"
-            title="serious vulnerability, merge the nixpkgs update"
-          fi
-          message=$(jq -r '.[] | "\(.package) on \(.hosts | keys | join(", ")) (\(.id)\(if .fixed then "" else ", no fix yet" end)): \(.reason)"' scan/alert.json)
-          sh main/.github/ntfy.sh "$title" "$message" "$url"
+      # the last three steps also run after a failure or a timeout, to keep and send what was judged
+      - if: always() && steps.load.outcome == 'success'
+        run: openssl enc -aes-256-cbc -pbkdf2 -pass env:KEY -in state/verdicts.json -out verdicts.enc
         env:
-          CHANNEL: ${{ steps.new.outputs.channel }}
+          KEY: ${{ secrets.NTFY_GITHUB_TOKEN }}
+
+      - if: always() && steps.load.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verdicts
+          path: verdicts.enc
+
+      # monday's alert repeats what is still there and reopens the pr, in case eric closed it or it failed
+      - if: always() && steps.load.outcome == 'success'
+        run: |
+          [ -s state/alert.txt ] || exit 0
+          gh workflow run update-flake-lock.yml --ref main -f input=nixpkgs || echo "could not start the update"
+          sh .github/ntfy.sh "serious vulnerability" "$(cat state/alert.txt)" \
+            "$GITHUB_SERVER_URL/$GH_REPO/pulls?q=is:open+head:update-flake-lock-nixpkgs"
+        env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           NTFY_TOKEN: ${{ secrets.NTFY_GITHUB_TOKEN }}
 
-      # the next run reads this only if this whole run passed, so a failed one is judged again
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: known
-          path: known/known.json
-
   broken:
     needs: [scan, triage]
-    if: failure()
+    # a job that runs out of time ends as cancelled, which failure() misses
+    if: always() && (needs.scan.result != 'success' || needs.triage.result != 'success')
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
@@ -167,7 +171,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - run: sh .github/ntfy.sh "security scan failed" "new vulnerabilities went unchecked today" "$URL"
+      - run: sh .github/ntfy.sh "security scan failed" "some findings went unchecked today" "$URL"
         env:
           URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           NTFY_TOKEN: ${{ secrets.NTFY_GITHUB_TOKEN }}
