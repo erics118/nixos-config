@@ -5,6 +5,7 @@
 #   -s  squeeze runs of spaces and newlines
 #   -c  print "PDF<tab>CACHEFILE" instead of the text
 # pages are separated by form feeds (\f), so page N is the Nth \f-separated chunk
+# pages with no text, such as scans, are named on stderr
 set -euo pipefail
 
 layout=() squeeze='' cacheonly=''
@@ -32,6 +33,15 @@ if [[ ! -e $cache ]]; then
   pdftotext "${layout[@]}" -- "$pdf" "$tmp"
   mv -- "$tmp" "$cache"
 fi
+
+# pdf-grep.sh and pdf-context.sh read through this script, so they warn too
+awk -v RS='\f' -v a="$first" -v b="$last" -v pdf="$pdf" '
+  NR >= a && NR <= b && !/[[:alnum:]]/ {
+    if (NR == end + 1 && end) end = NR
+    else { add(); start = end = NR }
+  }
+  function add() { if (end) blank = blank (blank ? "," : "") start (end > start ? "-" end : "") }
+  END { add(); if (blank) print "pdf-text: no text to read or search on p. " blank " of " NR ": " pdf }' "$cache" >&2
 
 if [[ -n $cacheonly ]]; then
   printf '%s\t%s\n' "$pdf" "$cache"

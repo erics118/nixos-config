@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # list the pdfs under each DIR (default .) that match an extended regex, case-insensitive,
 # with the match count and the pages that match, most matches first
+# pdf-text.sh names pages with no text, such as scans, on stderr
 # usage: pdf-grep.sh [-l] REGEX [DIR...]
 # text comes from pdf-text.sh's cache, so only new or changed pdfs get extracted
 set -euo pipefail

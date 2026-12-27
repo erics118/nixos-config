@@ -240,6 +240,8 @@ echo '[{"name":"one","status":"idle","sessionId":"s1","cwd":"/w"},
 EOF
 chmod +x "$repo/chat-bin/claude"
 {
+  jq -nc '{type:"mode",mode:"default"}'
+  jq -nc '{type:"user",message:{content:"hi"}}'
   jq -nc '{type:"assistant",message:{content:[{type:"text",text:"old"}]}}'
   jq -nc '{type:"assistant",message:{content:[{type:"text",text:"first\nsecond\nthird"}]}}'
   jq -nc '{type:"assistant",isSidechain:true,message:{content:[{type:"text",text:"subagent"}]}}'
@@ -266,6 +268,123 @@ for chat in none two; do
   fi
   printf 'ok chat-state-%s\n' "$chat"
 done
+
+# chat-log.py shows what the user typed, including mid-turn, and leaves out what the harness added
+bin=$hooks/../bin
+log=$repo/chat-log.jsonl
+{
+  jq -nc '{type:"api-request-blob",message:{role:"user",content:"blob"}}'
+  jq -nc '{type:"user",timestamp:"2026-12-01T12:00:00Z",message:{content:"typed<system-reminder>added</system-reminder>"}}'
+  jq -nc '{type:"user",origin:{kind:"task-notification"},message:{content:"notice"}}'
+  jq -nc '{type:"attachment",timestamp:"2026-12-01T12:01:00Z",attachment:{type:"queued_command",commandMode:"prompt",origin:{kind:"human"},prompt:"midturn"}}'
+  jq -nc '{type:"assistant",timestamp:"2026-12-01T12:02:00Z",message:{content:[{type:"text",text:"reply"},{type:"tool_use",name:"Bash",input:{command:"ls"}}]}}'
+  jq -nc '{type:"user",timestamp:"2026-12-01T12:03:00Z",message:{content:[{type:"tool_result",is_error:true,content:"boom"}]}}'
+  printf '{"type":"assistant","message":{"con'
+} >"$log"
+expect_log() {
+  local name=$1 want=$2 got
+  shift 2
+  got=$(TZ=UTC "$bin/chat-log.py" "$log" "$@" | tail -n +2)
+  [ "$got" = "$want" ] || {
+    printf 'FAIL chat-log-%s printed: %s\n' "$name" "$got"
+    exit 1
+  }
+  printf 'ok chat-log-%s\n' "$name"
+}
+expect_log messages 'L2 2026-12-01 12:00 user: typed
+L4 2026-12-01 12:01 user: midturn
+L5 2026-12-01 12:02 claude: reply'
+expect_log tools 'L5 2026-12-01 12:02 tool: Bash {"command": "ls"}
+L6 2026-12-01 12:03 error: boom' -t --since '2026-12-01 12:02' -g 'LS|boom'
+expect_log cut 'L2 2026-12-01 12:00 user: ty
+    (first 2 of 5 characters, raise -c for the rest)' -u -c 2 --until '2026-12-01 12:01'
+
+# wait-ci.sh waits until every run of the commit is done, and fails when one failed
+git init -q "$repo/ci"
+git -C "$repo/ci" -c user.name=t -c user.email=t@t commit -q --allow-empty -m x
+mkdir "$repo/ci-bin"
+# the first call lists no run, the second a running one, and later ones the finished run
+cat >"$repo/ci-bin/gh" <<EOF
+#!/bin/sh
+[ "\$2" = list ] || { echo '  failed: job / step'; exit; }
+echo x >>"$repo/ci-calls"
+case \$(wc -l <"$repo/ci-calls" | tr -d ' ') in
+1) echo '[]' ;;
+2) echo '[{"databaseId":1,"workflowName":"check","status":"in_progress","conclusion":"","url":"u"}]' ;;
+*) echo "[{\"databaseId\":1,\"workflowName\":\"check\",\"status\":\"completed\",\"conclusion\":\"\$CI_RESULT\",\"url\":\"u\"}]" ;;
+esac
+EOF
+chmod +x "$repo/ci-bin/gh"
+for want in 'success 0' 'failure 1'; do
+  : >"$repo/ci-calls"
+  status=0
+  ci_out=$(cd "$repo/ci" && CI_RESULT=${want% *} WAIT_CI_INTERVAL=0 PATH=$repo/ci-bin:$PATH "$bin/wait-ci.sh") || status=$?
+  [ "$status" = "${want#* }" ] && [[ $ci_out == "${want% *} check u"* ]] && [ "$(wc -l <"$repo/ci-calls")" -eq 3 ] || {
+    printf 'FAIL wait-ci on %s: exit %s, printed: %s\n' "$want" "$status" "$ci_out"
+    exit 1
+  }
+  printf 'ok wait-ci-%s\n' "${want% *}"
+done
+
+# the pdf scripts name pages with no text, such as scans, on stderr. a stub pdftotext copies the file
+if command -v fd >/dev/null; then
+  mkdir "$repo/pdf-bin" "$repo/pdfs"
+  printf '#!/bin/sh\ncat -- "$2" >"$3"\n' >"$repo/pdf-bin/pdftotext"
+  chmod +x "$repo/pdf-bin/pdftotext"
+  # pdftotext ends every page with a form feed, so pages 2, 3, and 5 of part.pdf have no text
+  printf 'one\n\fTwo two\n\f' >"$repo/pdfs/match.pdf"
+  printf 'a\n\f\f\fb\n\f\f' >"$repo/pdfs/part.pdf"
+  printf '\f\f' >"$repo/pdfs/scan.pdf"
+  # stdout and stderr, sorted since pdf-grep reads the pdfs in parallel
+  expect_pdf() {
+    local name=$1 script=$2 want=$3 got
+    shift 3
+    got=$(cd "$repo/pdfs" && XDG_CACHE_HOME=$repo/pdf-cache PATH=$repo/pdf-bin:$PATH "$bin/$script" "$@" 2>&1 | tr -d '\f' | LC_ALL=C sort)
+    [ "$got" = "$want" ] || {
+      printf 'FAIL %s printed: %s\n' "$name" "$got"
+      exit 1
+    }
+    printf 'ok %s\n' "$name"
+  }
+  part='pdf-text: no text to read or search on p. 2-3,5 of 5: part.pdf'
+  expect_pdf pdf-grep pdf-grep.sh "2	./match.pdf	p. 2
+pdf-text: no text to read or search on p. 1-2 of 2: ./scan.pdf
+${part/part.pdf/.\/part.pdf}" two
+  expect_pdf pdf-context pdf-context.sh "p4: b
+$part" -C 0 b part.pdf
+  expect_pdf pdf-text pdf-text.sh "a
+b
+$part" part.pdf
+  # only the pages asked for count
+  expect_pdf pdf-text-range pdf-text.sh "b
+pdf-text: no text to read or search on p. 3 of 5: part.pdf" part.pdf 3 4
+  expect_pdf pdf-text-quiet pdf-text.sh a part.pdf 1
+else
+  printf 'skip the pdf scripts: fd is not on PATH\n'
+fi
+
+# web-text.sh prints a whole page, and fails on a near-empty page that has scripts
+if command -v pandoc >/dev/null; then
+  {
+    printf '<html><script>hidden()</script><body>'
+    printf '<p>line %s</p>' $(seq 3000)
+    printf '</body></html>'
+  } >"$repo/page.html"
+  page=$("$bin/web-text.sh" "$repo/page.html")
+  [ "$(grep -c '^line' <<<"$page")" -eq 3000 ] && [[ $page != *hidden* ]] || {
+    printf 'FAIL web-text did not print the whole page as text\n'
+    exit 1
+  }
+  printf 'ok web-text\n'
+  printf '<html><body><div id="root"></div><script src="app.js"></script></body></html>' >"$repo/page.html"
+  if "$bin/web-text.sh" "$repo/page.html" >/dev/null 2>&1; then
+    printf 'FAIL web-text accepted a page that needs javascript\n'
+    exit 1
+  fi
+  printf 'ok web-text-javascript\n'
+else
+  printf 'skip web-text: pandoc is not on PATH\n'
+fi
 
 # prompt-timeout.sh denies every approval prompt and question box after the wait
 tested+=(prompt-timeout.sh)
