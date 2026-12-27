@@ -57,16 +57,18 @@ jobs:
           permission-pull-requests: write
 
       # a single input skips the week's wait: the private repo is eric's own, and security-scan.yml needs a fix at once
+      # its own limit fails the step, where the job's limit would cancel the job and skip the alert below
       - id: lock
+        timeout-minutes: 10
         run: |
           summary="update ${INPUT:-all inputs}"
           if [ -n "$INPUT" ]; then
             nix flake update --commit-lock-file --option commit-lock-file-summary "$summary" "$INPUT"
           else
-            sh .github/update-week-old.sh "$summary"
+            sh .github/update-week-old.sh "$summary" >"$RUNNER_TEMP/body.md"
           fi
           echo "summary=$summary" >>"$GITHUB_OUTPUT"
-          git log -1 --format='~~~%n%b~~~' >"$RUNNER_TEMP/body.md"
+          git log -1 --format='~~~%n%b~~~' >>"$RUNNER_TEMP/body.md"
         env:
           INPUT: ${{ github.event.client_payload.input || inputs.input }}
           # only raises the rate limit for reading the inputs' public repos

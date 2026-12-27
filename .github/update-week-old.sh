@@ -1,6 +1,7 @@
 #!/bin/sh
 # commit a flake.lock update that moves each outside input only to where its branch pointed a week ago
 # the wait lets a broken or hijacked release surface before the hosts deploy it
+# prints a line for the pr about each input it had to leave alone
 # usage: GH_TOKEN=... update-week-old.sh COMMIT_SUMMARY
 set -eu
 
@@ -31,14 +32,15 @@ while IFS='|' read -r name owner repo branch rev; do
   target=$(gh api "repos/$owner/$repo/activity?ref=refs/heads/$branch&time_period=week&direction=asc&per_page=1" --jq '.[0].before // empty')
   [ -n "$target" ] || target=$(gh api "repos/$owner/$repo/commits/$branch" --jq .sha)
 
-  status=$(gh api "repos/$owner/$repo/compare/$rev...$target?per_page=1" --jq .status)
+  status=$(gh api "repos/$owner/$repo/compare/$rev...$target?per_page=1" --jq .status) || status=unknown
   case $status in
   ahead) ;;
   # already locked at that commit or a newer one, such as after a security update
   identical | behind) continue ;;
+  # the branch was force-pushed, so neither commit is known to be the newer one
   *)
-    echo "$name: $branch was rewritten, so the week-old $target does not follow the locked $rev" >&2
-    exit 1
+    echo "- **$name was not updated**: the week-old \`$target\` does not follow the locked \`$rev\`. Run \`nix flake update $name\` if its history looks right"
+    continue
     ;;
   esac
 
@@ -47,6 +49,10 @@ while IFS='|' read -r name owner repo branch rev; do
     # a release is named nixos-<version>pre<commit count>.<short rev>, and only the bucket lists the count
     release=$(curl -sSf --retry 3 "https://nix-releases.s3.amazonaws.com/?delimiter=/&prefix=nixos/unstable/nixos-${version}pre" |
       grep -o "<Key>[^<]*\.$(printf %.12s "$target")</Key>" | sed 's/<[^>]*>//g')
+    [ -n "$release" ] || {
+      echo "no nixos-unstable release of $target in the bucket" >&2
+      exit 1
+    }
     date=$(gh api "repos/$owner/$repo/commits/$target" --jq '.commit.committer.date | fromdate')
     # the channel url redirects to this same form, and the system version label comes from the query
     set -- "$@" --override-input nixpkgs "https://releases.nixos.org/$release/nixexprs.tar.zst?rev=$target&lastModified=$date"
