@@ -1,0 +1,206 @@
+name: fix-update
+
+# when check fails on a lock-update pr, alert eric's phone and let claude push one fix, which eric merges
+# claude's code never runs before eric reads it: the push below uses GITHUB_TOKEN,
+# and github holds the checks of such a push until someone clicks "approve workflows to run"
+# https://docs.github.com/en/actions/concepts/security/github_token
+
+on:
+  # this runs main's copy of the workflow with secrets
+  # start lets through only the bot's own branches, never a fork's
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [check]
+    types: [completed]
+
+permissions: {}
+
+# the update for a branch runs in this same group, so it can't turn auto-merge back on during a fix
+# a newer update cancels the fix, since it replaces the commit being fixed
+concurrency:
+  group: ${{ github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.head_branch || github.run_id }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash # adds pipefail
+
+env:
+  BRANCH: ${{ github.event.workflow_run.head_branch }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  start:
+    # a check that runs out of time ends as cancelled
+    # after eric approves the checks of a fix, github-actions[bot] is their actor
+    if: >-
+      contains(fromJSON('["failure", "cancelled", "timed_out"]'), github.event.workflow_run.conclusion) && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository && contains(fromJSON('["erics118-bot[bot]", "github-actions[bot]"]'), github.event.workflow_run.actor.login) && startsWith(github.event.workflow_run.head_branch, 'update-flake-lock-')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      # both are needed to turn off auto-merge
+      contents: write
+      pull-requests: write
+    outputs:
+      pr: ${{ steps.pr.outputs.pr }}
+      try: ${{ steps.pr.outputs.try }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # no open pr at this commit means a newer update replaced it, or it merged because only the closure diff failed
+      - id: pr
+        run: |
+          pr=$(gh pr list --head "$BRANCH" --app erics118-bot --json number,headRefOid,commits,autoMergeRequest |
+            jq -c --arg sha "$SHA" 'map(select(.headRefOid == $sha))[0] // empty')
+          [ -n "$pr" ] || exit 0
+          number=$(jq .number <<<"$pr")
+          echo "pr=$number" >>"$GITHUB_OUTPUT"
+          if jq -e .autoMergeRequest <<<"$pr" >/dev/null; then
+            gh pr merge --disable-auto "$number"
+          fi
+          # an update is one commit and a fix adds a second, so neither a fix nor a rerun starts another try
+          # claude can't see the private repo, so a failed update of it has nothing to read
+          if [ "$CONCLUSION" = failure ] && [ "$ATTEMPT" = 1 ] && [ "$BRANCH" != update-flake-lock-nixos-config-private ] &&
+            jq -e '.commits | length == 1' <<<"$pr" >/dev/null; then
+            echo "try=true" >>"$GITHUB_OUTPUT"
+            echo "message=claude is trying a fix. auto-merge is off" >>"$GITHUB_OUTPUT"
+          else
+            echo "message=its checks ended as $CONCLUSION, and claude won't try a fix. auto-merge is off" >>"$GITHUB_OUTPUT"
+          fi
+        env:
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          GH_TOKEN: ${{ github.token }}
+
+      - if: always() && (steps.pr.outcome != 'success' || steps.pr.outputs.pr)
+        run: sh .github/ntfy.sh "$BRANCH failed" "${MESSAGE:-fix-update broke, so check that auto-merge is off}" "$URL"
+        env:
+          MESSAGE: ${{ steps.pr.outputs.message }}
+          URL: ${{ steps.pr.outputs.pr && format('{0}/{1}/pull/{2}', github.server_url, github.repository, steps.pr.outputs.pr) || github.event.workflow_run.html_url }}
+          NTFY_TOKEN: ${{ secrets.NTFY_GITHUB_TOKEN }}
+
+  # a failed alert fails start, so the ifs below test only the one result each job needs
+  fix:
+    needs: start
+    if: ${{ !cancelled() && needs.start.outputs.try == 'true' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read # the failed run's logs
+    steps:
+      # main's scripts, out of reach of claude's edits
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: main
+
+      # the bot's update, which changes only flake.lock
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.workflow_run.head_sha }}
+          path: update
+
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+
+      - run: |
+          mkdir logs fix
+          gh run view "$RUN" --log-failed >logs/failed.log
+          git -C update log -1 --format=%B >logs/update.txt
+        env:
+          RUN: ${{ github.event.workflow_run.id }}
+          GH_TOKEN: ${{ github.token }}
+
+      - working-directory: update
+        run: |
+          nixpkgs=$(nix flake prefetch --json --inputs-from . nixpkgs | jq -r .storePath)
+          sh ../main/.github/claude.sh ../main/.github/fix-update.md "$SCHEMA" 100 ../logs "$nixpkgs" | jq -r .comment >../fix/comment.md
+          git add --all
+          git diff --cached --binary >../fix/fix.patch
+        env:
+          SCHEMA: '{"type": "object", "properties": {"comment": {"type": "string"}}, "required": ["comment"]}'
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fix
+          path: fix/
+
+  # this holds a token that can push, so it never evaluates or builds the patched tree
+  push:
+    needs: [start, fix]
+    if: ${{ !cancelled() && needs.fix.result == 'success' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      pushed: ${{ steps.push.outputs.pushed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: main
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.workflow_run.head_sha }}
+          path: update
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fix
+          path: fix
+
+      # an empty patch means claude found nothing to change, and its comment says why
+      # git refuses the push if a newer update moved the branch
+      # never push with the app token: that would start the checks, which hold secrets, before eric reads the fix
+      - id: push
+        run: |
+          if [ -s fix/fix.patch ]; then
+            sh main/.github/apply-fix.sh update fix/fix.patch
+            [ "$(gh pr view "$PR" --json autoMergeRequest --jq '.autoMergeRequest == null')" = true ]
+            git -C update -c user.name="$BOT" -c user.email="41898282+$BOT@users.noreply.github.com" \
+              commit --quiet --message "fix checks after the update"
+            git -C update -c credential.helper='!gh auth git-credential' push origin "HEAD:refs/heads/$BRANCH"
+            echo "pushed=true" >>"$GITHUB_OUTPUT"
+          fi
+          # a review, because check's closure diff edits the bot's last plain comment
+          gh pr review "$PR" --comment --body-file fix/comment.md
+        env:
+          BOT: github-actions[bot]
+          PR: ${{ needs.start.outputs.pr }}
+          GH_TOKEN: ${{ github.token }}
+
+  report:
+    needs: [start, fix, push]
+    if: ${{ always() && needs.start.outputs.try == 'true' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - run: |
+          if [ "$PUSHED" = true ]; then
+            message="claude pushed an untested fix. read the diff before you approve its checks, since they run it with secrets"
+          elif [ "$PUSH" = success ]; then
+            message="claude pushed no fix, and its comment says why"
+          else
+            message="the fix attempt broke, so nothing was pushed (claude: $FIX, push: $PUSH)"
+          fi
+          sh .github/ntfy.sh "$BRANCH fix ended" "$message" "$URL"
+        env:
+          PUSHED: ${{ needs.push.outputs.pushed }}
+          FIX: ${{ needs.fix.result }}
+          PUSH: ${{ needs.push.result }}
+          URL: ${{ github.server_url }}/${{ github.repository }}/pull/${{ needs.start.outputs.pr }}
+          NTFY_TOKEN: ${{ secrets.NTFY_GITHUB_TOKEN }}

@@ -31,6 +31,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     # ~3x the slowest run, for a bump that misses the caches
     timeout-minutes: 120
+    env:
+      # only main and the two prs that merge themselves push, so no unreviewed build reaches the hosts' cache
+      # pushing those prs fills the cache before hosts pull main
+      # the bot's update is one commit, so a second one is a fix that still waits for review
+      PUSH: ${{ github.event_name == 'push' || (github.actor == 'erics118-bot[bot]' && github.event.pull_request.commits == 1 && contains(fromJSON('["update-flake-lock-all", "update-flake-lock-nixos-config-private"]'), github.head_ref)) }}
     steps:
       # actions are pinned to commit shas, which most repos don't need
       # every host trusts the cachix cache these jobs push to, so a retagged action could poison it
@@ -66,12 +71,9 @@ jobs:
       - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: erics118
-          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          authToken: ${{ env.PUSH == 'true' && secrets.CACHIX_AUTH_TOKEN || '' }}
           extraPullNames: nix-community,numtide,devenv,catppuccin
-          # only main and lock-update prs push, so a pr branch can't put unreviewed builds in front of every host
-          # lock-update prs auto-merge unreviewed, so pushing them here fills the cache before hosts pull main
-          # a fix pushed to one by erics118 still pushes
-          skipPush: ${{ github.event_name != 'push' && !((github.actor == 'erics118-bot[bot]' || github.actor == 'erics118') && startsWith(github.head_ref, 'update-flake-lock-')) }}
+          skipPush: ${{ env.PUSH != 'true' }}
           pushFilter: '-(secrets\.yaml|manifest(-for-users)?\.json|(dry-)?activate|launchd|org\.nixos\.sops-install-secrets\.plist)$|-(nixos|darwin)-system-'
 
       # only the arm runner runs the full flake check. it is the fastest of the three
@@ -83,7 +85,9 @@ jobs:
       - if: matrix.os != 'ubuntu-26.04-arm'
         run: |
           system=$(nix eval --impure --raw --expr builtins.currentSystem)
-          read -ra checks <<<"$(nix eval --raw ".#checks.$system" --apply 'c: toString (builtins.attrNames c)')"
+          # its own line, since read would hide a failed eval
+          names=$(nix eval --raw ".#checks.$system" --apply 'c: toString (builtins.attrNames c)')
+          read -ra checks <<<"$names"
           nix build --no-link --print-build-logs "${checks[@]/#/.#checks.$system.}"
 
   # diff each host's closure against the pr's base commit, for the closure-diff comment

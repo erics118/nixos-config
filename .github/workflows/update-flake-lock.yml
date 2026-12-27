@@ -4,12 +4,15 @@ on:
   schedule:
     - cron: "22 16 * * 1" # mondays 12:22 edt
   workflow_dispatch:
+    inputs:
+      input:
+        description: update only this input, with no week's wait, and leave the merge to eric
   repository_dispatch:
     types: [input-updated] # client_payload.input names the single input to bump
 
 # one branch/pr per scoped input
 concurrency:
-  group: update-flake-lock-${{ github.event.client_payload.input || 'all' }}
+  group: update-flake-lock-${{ github.event.client_payload.input || inputs.input || 'all' }}
   cancel-in-progress: true
 
 jobs:
@@ -53,27 +56,56 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
 
-      - uses: DeterminateSystems/update-flake-lock@da03c0f078bc4b2c37ee4f7e072d34bf8f188bb3 # v29
+      # a single input skips the week's wait: the private repo is eric's own, and any other is one eric picked by hand
+      # its own limit fails the step, where the job's limit would cancel the job and skip the alert below
+      - id: lock
+        timeout-minutes: 10
+        run: |
+          summary="update ${INPUT:-all inputs}"
+          if [ -n "$INPUT" ]; then
+            nix flake update --commit-lock-file --option commit-lock-file-summary "$summary" "$INPUT"
+          else
+            sh .github/update-week-old.sh "$summary" >"$RUNNER_TEMP/body.md"
+          fi
+          echo "summary=$summary" >>"$GITHUB_OUTPUT"
+          git log -1 --format='~~~%n%b~~~' >>"$RUNNER_TEMP/body.md"
+        env:
+          INPUT: ${{ github.event.client_payload.input || inputs.input }}
+          # only raises the rate limit for reading the inputs' public repos
+          GH_TOKEN: ${{ github.token }}
+          # the id+slug form is what links the commit to the bot's profile
+          GIT_AUTHOR_NAME: erics118-bot[bot]
+          GIT_AUTHOR_EMAIL: 311185523+erics118-bot[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: erics118-bot[bot]
+          GIT_COMMITTER_EMAIL: 311185523+erics118-bot[bot]@users.noreply.github.com
+
+      - uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8.1.1
         id: update
         with:
           token: ${{ steps.app-token.outputs.token }}
-          # squash-merge titles the commit from the single commit-msg, not pr-title
-          commit-msg: ${{ github.event.client_payload.input && format('update {0}', github.event.client_payload.input) || 'update all inputs' }}
-          pr-title: ${{ github.event.client_payload.input && format('update {0}', github.event.client_payload.input) || 'update all inputs' }}
-          pr-labels: dependencies
-          # empty for schedule/workflow_dispatch, which updates every input
-          inputs: ${{ github.event.client_payload.input }}
-          branch: update-flake-lock-${{ github.event.client_payload.input || 'all' }}
-          # the id+slug form is what links the commit to the bot's profile
-          git-author-name: erics118-bot[bot]
-          git-author-email: 311185523+erics118-bot[bot]@users.noreply.github.com
-          git-committer-name: erics118-bot[bot]
-          git-committer-email: 311185523+erics118-bot[bot]@users.noreply.github.com
+          # squash-merge titles the commit from the pr's single commit, not this
+          title: ${{ steps.lock.outputs.summary }}
+          body-path: ${{ runner.temp }}/body.md
+          labels: dependencies
+          branch: update-flake-lock-${{ github.event.client_payload.input || inputs.input || 'all' }}
+          delete-branch: true
+          author: erics118-bot[bot] <311185523+erics118-bot[bot]@users.noreply.github.com>
+          committer: erics118-bot[bot] <311185523+erics118-bot[bot]@users.noreply.github.com>
 
       # automatically merge the pr once checks pass
-      - if: steps.update.outputs.pull-request-number != ''
-        run: gh pr merge --auto --squash "$PR"
+      # a second commit would be a fix that eric has not reviewed
+      - if: steps.update.outputs.pull-request-number != '' && !inputs.input
+        run: |
+          [ "$(gh pr view "$PR" --json commits --jq '.commits | length')" = 1 ]
+          gh pr merge --auto --squash "$PR"
         env:
           PR: ${{ steps.update.outputs.pull-request-number }}
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           GH_REPO: ${{ github.repository }}
+
+      # fix-update.yml alerts when the pr fails its checks, so this covers only the steps above
+      - if: failure()
+        run: sh .github/ntfy.sh "flake update failed" "the update job broke before its pr was ready" "$URL"
+        env:
+          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          NTFY_TOKEN: ${{ secrets.NTFY_GITHUB_TOKEN }}
