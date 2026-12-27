@@ -70,8 +70,9 @@ jobs:
           extraPullNames: nix-community,numtide,devenv,catppuccin
           # only main and lock-update prs push, so a pr branch can't put unreviewed builds in front of every host
           # lock-update prs auto-merge unreviewed, so pushing them here fills the cache before hosts pull main
+          # the bot's update is one commit, and a second one is claude's unreviewed fix, which doesn't push
           # a fix pushed to one by erics118 still pushes
-          skipPush: ${{ github.event_name != 'push' && !((github.actor == 'erics118-bot[bot]' || github.actor == 'erics118') && startsWith(github.head_ref, 'update-flake-lock-')) }}
+          skipPush: ${{ github.event_name != 'push' && !(((github.actor == 'erics118-bot[bot]' && github.event.pull_request.commits == 1) || github.actor == 'erics118') && startsWith(github.head_ref, 'update-flake-lock-')) }}
           pushFilter: '-(secrets\.yaml|manifest(-for-users)?\.json|(dry-)?activate|launchd|org\.nixos\.sops-install-secrets\.plist)$|-(nixos|darwin)-system-'
 
       # only the arm runner runs the full flake check. it is the fastest of the three
