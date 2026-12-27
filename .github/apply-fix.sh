@@ -4,7 +4,7 @@
 # usage: apply-fix.sh REPO PATCH
 set -eu
 
-git -C "$1" apply --index "$2"
+git -C "$1" apply --index - <"$2"
 
 # raw lines are ":oldmode newmode oldsha newsha status<tab>path", and git quotes an odd path
 refused=$(git -C "$1" diff --cached --raw --no-renames | awk -F '\t' '
