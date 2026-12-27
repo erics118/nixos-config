@@ -628,7 +628,8 @@ var cases = map[string][]group{
 			// these search the directory, or the root they name, even at the end of a pipe
 			"cd / && ls | rg --files", "cd / && ls | fd foo", "ls | rg foo /", "for d in /tmp /; do rg x $d; done",
 			// devices, the data volume, a whole mounted volume, and the app and package roots are filesystem-wide too
-			"rg x /dev", "fd x /System/Volumes/Data", "rg x /Volumes/disk", "rg x /opt", "fd x /Applications/"}},
+			"rg x /dev", "fd x /System/Volumes/Data", "rg x /Volumes/disk", "rg x /opt", "fd x /Applications/",
+			"cd / && egrep -r foo", "cd / && fgrep -R foo"}},
 		// .. from a repo in home climbs to home itself
 		{env: map[string]string{"HOME": "{repo}/.."}, want: "deny", cmds: []string{"rg x ..", "fd x ..", "find .. -name x"}},
 		{want: "allow", cmds: []string{`cd "${d:?}" && rg -l GitSignsUpdate .`, `cd "$d" && rg x .`, "cd $dir/sub && rg x .", "cd $d && ls",
@@ -640,8 +641,8 @@ var cases = map[string][]group{
 			`rg -e "$(cat pat)" src`,
 			// a root the guard cannot read is almost never / or ~
 			"rg foo $(dirname a/b)", `find "$(pwd)/src" -name x`,
-			// rg at the end of a pipe reads the pipe when it names no path
-			"cd / && ls | rg foo",
+			// rg at the end of a pipe reads the pipe when it names no path, and grep, egrep, and fgrep do without -r
+			"cd / && ls | rg foo", "cd / && ls | grep foo", "cd / && ls | egrep foo", "cd / && ls | fgrep foo",
 			// env -C or sudo -D to an absolute path moves the search off wherever the unquoted cd went
 			"cd $x && env -C /tmp rg foo", "cd $x && sudo -D /tmp rg foo", "cd $x && env -C /tmp bash -c 'rg foo'"}},
 	},

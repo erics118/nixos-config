@@ -65,12 +65,16 @@ func blockGlobalSearch(h *hook) decision {
 	return decision{}
 }
 
-// searchesHere reports a search that scans the current directory when it names no path. rg reads a pipe instead
+// searchesHere reports a search that scans the current directory when it names no path. rg reads a pipe instead,
+// and grep, egrep, and fgrep read standard input unless told to recurse
 func searchesHere(c shell.Call) bool {
 	if c.Program() == "rg" && c.Piped {
 		return c.Parsed().Has("--files").Possible()
 	}
-	return c.Program() != "grep" || c.Parsed().Has("-r", "-R", "--recursive", "--dereference-recursive").Possible()
+	if !slices.Contains([]string{"grep", "egrep", "fgrep"}, c.Program()) {
+		return true
+	}
+	return c.Parsed().Has("-r", "-R", "--recursive", "--dereference-recursive").Possible()
 }
 
 // find's options before its roots, as GNU and BSD find take them. -f names a root
