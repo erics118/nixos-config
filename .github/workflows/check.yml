@@ -31,6 +31,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     # ~3x the slowest run, for a bump that misses the caches
     timeout-minutes: 120
+    env:
+      # only main and the two prs that merge themselves push, so no unreviewed build reaches the hosts' cache
+      # pushing those prs fills the cache before hosts pull main
+      # the bot's update is one commit, so a second one is a fix that still waits for review
+      PUSH: ${{ github.event_name == 'push' || (github.actor == 'erics118-bot[bot]' && github.event.pull_request.commits == 1 && contains(fromJSON('["update-flake-lock-all", "update-flake-lock-nixos-config-private"]'), github.head_ref)) }}
     steps:
       # actions are pinned to commit shas, which most repos don't need
       # every host trusts the cachix cache these jobs push to, so a retagged action could poison it
@@ -66,20 +71,69 @@ jobs:
       - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: erics118
-          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
-          extraPullNames: nix-community,numtide,devenv,catppuccin,erics118-wezterm
-          # only main and lock-update prs push, so a pr branch can't put unreviewed builds in front of every host
-          # lock-update prs auto-merge unreviewed, so pushing them here fills the cache before hosts pull main
-          # a fix pushed to one by erics118 still pushes
-          skipPush: ${{ github.event_name != 'push' && !((github.actor == 'erics118-bot[bot]' || github.actor == 'erics118') && startsWith(github.head_ref, 'update-flake-lock-')) }}
+          authToken: ${{ env.PUSH == 'true' && secrets.CACHIX_AUTH_TOKEN || '' }}
+          extraPullNames: nix-community,numtide,devenv,catppuccin
+          skipPush: ${{ env.PUSH != 'true' }}
           pushFilter: '-(secrets\.yaml|manifest(-for-users)?\.json|(dry-)?activate|launchd|org\.nixos\.sops-install-secrets\.plist)$|-(nixos|darwin)-system-'
 
-      - run: nix flake check --print-build-logs
+      # only the arm runner runs the full flake check. it is the fastest of the three
+      # the full check also evaluates every nixosConfiguration and this system's other flake outputs
+      - if: matrix.os == 'ubuntu-26.04-arm'
+        run: nix flake check --print-build-logs
 
-      # diff each of this runner's host closures against the pr's base commit, for the closure-diff comment
-      # continue-on-error so a failed diff never blocks the auto-merge
-      - if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'update-flake-lock-')
-        continue-on-error: true
+      # the others build only their own system's checks
+      - if: matrix.os != 'ubuntu-26.04-arm'
+        run: |
+          system=$(nix eval --impure --raw --expr builtins.currentSystem)
+          # its own line, since read would hide a failed eval
+          names=$(nix eval --raw ".#checks.$system" --apply 'c: toString (builtins.attrNames c)')
+          read -ra checks <<<"$names"
+          nix build --no-link --print-build-logs "${checks[@]/#/.#checks.$system.}"
+
+  # diff each host's closure against the pr's base commit, for the closure-diff comment
+  # its own job, so the required flake-check jobs and the auto-merge don't wait on it
+  closure-diff-host:
+    if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'update-flake-lock-')
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-26.04
+          - ubuntu-26.04-arm
+          - macos-26
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555 # v0.10.0
+        with:
+          ssh-private-key: ${{ secrets.PRIVATE_FLAKE_DEPLOY_KEY }}
+
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        with:
+          extra_nix_config: |
+            extra-substituters = https://cache.numtide.com
+            extra-trusted-public-keys = niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g=
+            netrc-file = /etc/nix/netrc
+
+      - run: |
+          sudo install -m 600 -o "$USER" /dev/null /etc/nix/netrc
+          printf 'machine pkgs.superlogical.com login rex password %s\n' "$REX_PACKAGE_TOKEN" >/etc/nix/netrc
+        env:
+          REX_PACKAGE_TOKEN: ${{ secrets.REX_PACKAGE_TOKEN }}
+
+      # pull only: flake-check is the job that pushes
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
+        with:
+          name: erics118
+          extraPullNames: nix-community,numtide,devenv,catppuccin
+          skipPush: true
+
+      # continue-on-error so a failed diff still posts the other hosts' diffs
+      - continue-on-error: true
         env:
           BASE: github:${{ github.repository }}/${{ github.event.pull_request.base.sha }}
         run: |
@@ -93,8 +147,7 @@ jobs:
               nix run --inputs-from . nixpkgs#python3 -- .github/closure-diff.py "$host" >"closure-diff/$host.md"
           done
 
-      - if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'update-flake-lock-')
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: closure-diff-${{ matrix.os }}
           path: closure-diff/
@@ -102,7 +155,7 @@ jobs:
 
   # post every host's closure diff as one bot comment, edited in place on reruns
   closure-diff:
-    needs: flake-check
+    needs: closure-diff-host
     if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'update-flake-lock-')
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -138,9 +191,9 @@ jobs:
 
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
 
-      # go builds agent-guard and jq reads the hook decisions
+      # jq reads the hook decisions
       # the check cases run in the agent-guard package build, which flake-check does
       # from the flake's locked nixpkgs, so ci runs the same versions as the hosts
-      - run: nix profile install --inputs-from . nixpkgs#jq nixpkgs#git nixpkgs#tmux nixpkgs#gawk nixpkgs#bash nixpkgs#coreutils nixpkgs#gnused nixpkgs#nodejs_24 nixpkgs#go
+      - run: nix profile install --inputs-from . nixpkgs#jq nixpkgs#git nixpkgs#tmux nixpkgs#gawk nixpkgs#bash nixpkgs#coreutils nixpkgs#gnused nixpkgs#nodejs_24
 
       - run: bash modules/eric/ai/hooks/test.sh
