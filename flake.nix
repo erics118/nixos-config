@@ -102,6 +102,13 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    eriz-links-src = {
+      url = "github:erics118/eriz-links";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.flake-parts.follows = "flake-parts";
+      inputs.treefmt-nix.follows = "treefmt-nix";
+    };
+
     sketchybar-src = {
       url = "github:erics118/SketchyBar";
       flake = false;

@@ -179,6 +179,32 @@
         "type": "github"
       }
     },
+    "eriz-links-src": {
+      "inputs": {
+        "flake-parts": [
+          "flake-parts"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ],
+        "treefmt-nix": [
+          "treefmt-nix"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798562971,
+        "narHash": "sha256-rS5rEWeNY5prnYmLBhQ6/zAhFpykeAQ/pnA0xxhgHRI=",
+        "owner": "erics118",
+        "repo": "eriz-links",
+        "rev": "898807e49ea4b8395db4c6e7b9f1291e4d2e3c0f",
+        "type": "github"
+      },
+      "original": {
+        "owner": "erics118",
+        "repo": "eriz-links",
+        "type": "github"
+      }
+    },
     "flake-compat": {
       "flake": false,
       "locked": {
@@ -566,6 +592,7 @@
         "darwin": "darwin",
         "direnv-instant": "direnv-instant",
         "disko": "disko",
+        "eriz-links-src": "eriz-links-src",
         "flake-parts": "flake-parts",
         "front-src": "front-src",
         "fx-autoconfig-src": "fx-autoconfig-src",

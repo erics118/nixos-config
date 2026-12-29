@@ -1,21 +1,10 @@
 {
   flake.modules =
     let
-      # eriz.sh is vendored from the private eriz-links repo, which the deploy
-      # keys cannot fetch as a flake input
       client = { config, pkgs, ... }: {
-        environment.systemPackages = [
-          (pkgs.writeShellApplication {
-            name = "eriz";
-            runtimeInputs = with pkgs; [
-              curl
-              jq
-            ];
-            text = builtins.readFile ./eriz/eriz.sh;
-          })
-        ];
+        environment.systemPackages = [ pkgs.eriz ];
 
-        # sourced by eriz.sh
+        # read by the eriz cli
         sops.templates."eriz-credentials" = {
           content = ''
             CF_ACCESS_CLIENT_ID='${config.sops.placeholder."eriz/client_id"}'
