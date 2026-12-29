@@ -1398,6 +1398,16 @@ var cases = map[string][]group{
 			"sort --compress=gzip x",
 			// git grep -O opens the matches in a pager it runs
 			"git grep -O foo", "git grep -Ovim foo", "git grep --open-files-in-pager=vim foo", "git grep --open-files foo"}},
+		// an allow rule approves sed -n, and these write, run a command, or hide the program
+		{want: "deny", reason: "--sandbox", cmds: []string{"sed -n -i 1,5p f", "sed -n --in-place=.bak p f", "sed -n --in-pl p f",
+			"sed -n p f -i", "sed -n 'w out' f", "sed -n 's/a/b/w out' f", "sed -n '1e id' f", "sed -n 's/a/id/e' f",
+			"sed -n -e p -e 'w out' f", "sed -n -f prog f", "timeout 5 sed -n 'w out' f", "cat f | sed -n 'w out'",
+			`n=$(cat c); sed -n "${n}p" f`, "sed -n --sandbox -i p f"}},
+		{want: "allow", cmds: []string{"sed -n 1,5p f", "sed -n '/a/,/b/p' f", "sed -n -e 1p -e '$p' f", "sed -n 's/^x: //p' f",
+			"sed -n '$=' f", "sed -n 5q f", `sed -n "$((n+1)),\$p" f`, "for i in 1 2; do sed -n ${i}p f; done",
+			`n=$(cat c); sed -n --sandbox "${n}p" f`,
+			// no rule approves these, so auto mode checks them
+			"sed -i s/a/b/ f", "sed -i -n 1,5p f", "sed 's/a/b/w out' f"}},
 		{want: "allow", cmds: []string{"fd -e nix .", "fd -t x .", "fd -tx .", "rg -n foo .", "rg --pretty foo", "sort -u in", "tree -L 2",
 			"git diff --stat", "git log --oneline", "git diff -- --output", "sort -m a b", "rg --hyperlink-format=default x .", "uniq -c in",
 			"git grep -n foo", "git grep --no-open-files-in-pager foo",

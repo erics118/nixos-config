@@ -215,6 +215,20 @@ func (c Call) inPlaceFiles() []string {
 	return files
 }
 
+// SedChanges reports a sed call that may write a file or run a command, or whose program the guard cannot read.
+// --sandbox makes sed itself refuse e, r, and w, but not -i
+func SedChanges(c Call) bool {
+	p := c.Parsed()
+	if c.inPlaceEdit() {
+		return true
+	}
+	if p.Has("--sandbox") == cli.Yes {
+		return false
+	}
+	w := programWrites(c)
+	return w.runs || len(w.files) > 0 || p.Has("-f", "--file").Possible()
+}
+
 // awkSedText is the program, each -e in turn, and false when an option the guard cannot read, such as a prefix of
 // --expression, may give it. a program from a file with -f is not read, as no script file is
 func (c Call) awkSedText() (string, bool) {

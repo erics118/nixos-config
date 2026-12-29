@@ -3,7 +3,8 @@
 # claude shows the prompt while this waits, and an answer given first wins. a background subagent's is never shown
 # claude's own askUserQuestionTimeout never fires in a session connected to remote control, so this covers questions too
 # reads the PermissionRequest JSON on stdin. PROMPT_TIMEOUT sets the seconds
-wait=${PROMPT_TIMEOUT:-60}
+# this hook's timeout in claude/settings.json must stay longer, or claude stops the script before it can deny
+wait=${PROMPT_TIMEOUT:-300}
 tool=$(jq -r .tool_name)
 sleep "$wait"
 if [[ $tool == AskUserQuestion ]]; then
