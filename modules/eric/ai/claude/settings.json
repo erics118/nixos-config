@@ -261,6 +261,7 @@
     }
   },
   "feedbackDrafts": "off",
+  "enableArtifact": false,
   "effortLevel": "high",
   "modelSettings": {
     "claude-opus-5-5": {
@@ -268,7 +269,6 @@
       "autoCompactWindow": 800000
     }
   },
-  "advisorModel": "fable",
   "promptSuggestionEnabled": false,
   "tui": "fullscreen",
   "voice": {

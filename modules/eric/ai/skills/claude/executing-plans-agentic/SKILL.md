@@ -34,7 +34,7 @@ yourself, because controller fixes pollute your context and skip review.
 3. If you are on `main` or `master`, run `git switch -c plan/<topic>`.
 4. The workspace is `.eric/plans/<plan-basename>/`, where `<plan-basename>` is the plan file name
    without `.md`. The ledger is `progress.md` inside it.
-   - If the ledger exists, every task with a `Task N: complete` line is done. Resume at the first
+   - If the ledger exists, every task with a `Task N: done` line is done. Resume at the first
      task without one. Trust the ledger and `git log` over your recollection.
    - Otherwise run `mkdir -p .eric/plans/<plan-basename>` and create the ledger with these two
      lines:
@@ -124,7 +124,7 @@ After round 5, adjudicate each open finding:
 
 ### 5. Complete the task
 
-Ledger `Task N: complete (commits <base7>..<head7>, review clean)`, or `(..., K parked)`.
+Ledger `Task N: done (commits <base7>..<head7>, review clean)`, or `(..., K parked)`.
 
 Done when: the review is clean, or every open finding is parked with a ruling at the cap.
 

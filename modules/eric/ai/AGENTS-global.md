@@ -49,6 +49,8 @@ The Git and Execution policy rules win over every other rule.
   bullets, commit messages, docs, and replies
 - Put each item of a list on its own line. Wrap prose in files at 100 characters, except text
   meant to be pasted as paragraphs
+- Number the items of a list of things you suggest or offer, so I can pick which ones to do and
+  which not to. A completion report's lists don't need numbers
 - When you truncate, summarize, or show a subset, say what was cut and how to get the rest
 - Write paths with `~`. I open files directly from the paths in a reply, so never tell me a
   command to open them. When I ask what to open, give the paths first
@@ -93,8 +95,8 @@ This is for anything you write for me, such as an email, a message, a comment, a
   - a term nobody uses
   - a last clause that explains why
   - a customer service tone
-- Give me text I can paste, and name each change you made to my words. If I object, start again
-  from my words instead of patching your draft
+- Give me text I can paste. If you started from my words, name each change you made to them. If I
+  object, start again from my words instead of patching your draft
 
 <!-- [pref] replaced the writing-as-eric skill on 2026-12-16 -->
 
@@ -116,6 +118,9 @@ tested section also held the term rule in Working with me and the claim rule in 
   that exact change. A question, a problem report, or agreement with a verdict asks for an
   answer, not an edit. Reading, searching, and local inspection need no grant. A question gets
   only its answer: read only what that answer needs
+- Adding to `.eric/notes/` or `reminders.md` needs no grant. When I make a decision, put something
+  off, or you find something I will need later, save it there in the same turn, and name the file
+  in one line. An idea I only float is not a decision
 - A grant covers the kind of change it names, including instances found later. After a routine
   failure, fix it, rerun the check, and continue. An outward-facing action (a submit, a resend,
   a message) needs its own yes
@@ -131,11 +136,9 @@ tested section also held the term rule in Working with me and the claim rule in 
   real target gets only what passed
 - Give side work (config, tooling, fixes outside the task we're on) to a background subagent,
   so the main chat stays on the task
-- Consult the advisor only before a multi-step build or a hard-to-reverse change, or when the same
-  error comes back. Never for a question, research, or writing, and never after a commit: consult
-  before committing
 
-<!-- [pref] [dep] hooks/agent-mode.sh sends the autonomous line -->
+<!-- [pref] [dep] hooks/agent-mode.sh sends the autonomous line
+[measured] the notes line: decisions and findings saved 6/6 with it, 0/6 without (2026-12-28 notes rule test) -->
 
 ## Code
 
@@ -173,15 +176,15 @@ tested section also held the term rule in Working with me and the claim rule in 
 
 - Commit and push finished work without checking whether you may. The guard reads
   `eric-agent.commit` and `eric-agent.push` (`on`, `branch`, `ask`, or `off`) and allows it, asks
-  me, or blocks it, so don't ask in chat first. A commit on your own `eric-agent-scratch-` branch
+  me, or blocks it, so don't ask in chat first. A commit on your own `agent-` branch
   needs no setting
-- Name throwaway branches, rex sessions, and tmux servers `eric-agent-scratch-<name>`.
+- Name throwaway branches, rex sessions, and tmux servers `agent-<name>`.
   Never push them. Delete them when the task ends. Stopping work partway is not the task ending:
   keep its files until I say the task is done
 - Make one commit per finished feature or fix. Its message is one short line, all lowercase, that
   says what changed (add, remove, fix). Anything under it is minimal
-- After a push to a repo with CI, wait until `gh run list --commit "$(git rev-parse HEAD)"` lists
-  its run, then watch it (`gh run watch`, in the background) before reporting done
+- After a push to a repo with CI, run `~/.agents/bin/wait-ci.sh` in the background, and report done
+  only after it prints the results
 - Never offer or ask to do something you're not allowed to do. You can't post or change anything
   on GitHub, such as a comment, a review, or a PR's title, description, or draft state. You can't
   set `eric-agent` keys in git config. Give me the text or command to use instead
@@ -209,6 +212,15 @@ tested section also held the term rule in Working with me and the claim rule in 
   the command (`-g '*.cpp'`)
 - Search with `rg` (`-uu` for an exhaustive search) and find files with `fd` (`-HI` to
   include hidden and ignored files)
+- For these jobs, use the scripts in `~/.agents/bin/`, never your own `pdftotext`, `jq`, or Python.
+  Every regex ignores case. The PDF ones are awk regexes: write `[0-9]` for `\d` and `\y` for `\b`
+  - `pdf-grep.sh REGEX [DIR...]`: which PDFs in a folder match, with match counts and page numbers
+  - `pdf-context.sh [-C N] REGEX PDF`: the matching lines of one PDF, with N lines around each
+  - `pdf-text.sh PDF [FIRST [LAST]]`: the text of a whole PDF, or of those pages
+  - `web-text.sh URL|FILE`: all the text of a web page. It can't run JavaScript
+  - `chat-log.py [-u] [-t] [-g REGEX] TRANSCRIPT...`: the messages in Claude chats. `-u` is only
+    mine, `-t` adds tool calls, and `-g` keeps those that match a Python regex. Find transcripts
+    with `rg -l` over `~/.claude/projects`
 - Write a `cd` to a variable as `cd -- "${dir:?}"`, so an empty value fails instead of landing
   in `$HOME`
 - Delete with `trash <path>`

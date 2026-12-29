@@ -12,7 +12,7 @@ import (
 )
 
 // gate agent pushes on `git config eric-agent.push`: off (default), ask, branch (only branches other than main or master),
-// or on. eric-agent-scratch- branches are never pushed. a call before the push that can move HEAD in its repo denies,
+// or on. agent- branches are never pushed. a call before the push that can move HEAD in its repo denies,
 // since which branch is sent can follow HEAD, which the gate reads before the command runs
 func blockAgentPush(h *hook) decision {
 	if d := h.configOverride(); d.kind != allow {
@@ -34,10 +34,10 @@ func blockAgentPush(h *hook) decision {
 		if !ok || r.Is("git", "push") != cli.Yes {
 			return false
 		}
-		return slices.ContainsFunc(pushRefspecs(r), func(w string) bool { return strings.Contains(w, agentScratch) })
+		return slices.ContainsFunc(pushRefspecs(r), namesAgentScratch)
 	})
 	if pushesAgentScratch || slices.ContainsFunc(slices.Collect(maps.Keys(repos)), onAgentScratchBranch) {
-		return deny("eric-agent-scratch- branches are throwaway and never pushed. Tell the user what to push from a real branch.")
+		return deny("agent- branches are throwaway and never pushed. Tell the user what to push from a real branch.")
 	}
 	return gate("push", repos, pushesFeatureBranches,
 		"Agent pushes are off in this repo. Tell the user the work is ready so they push it.",
@@ -55,6 +55,13 @@ func pushRefspecs(r cli.Result) []string {
 		return r.Operands[min(1, len(r.Operands)):]
 	}
 	return r.Operands
+}
+
+// namesAgentScratch reports a refspec whose source or destination is a branch that starts with the agent's prefix
+func namesAgentScratch(spec string) bool {
+	return slices.ContainsFunc(strings.Split(strings.TrimPrefix(spec, "+"), ":"), func(ref string) bool {
+		return strings.HasPrefix(strings.TrimPrefix(strings.TrimPrefix(ref, "refs/"), "heads/"), agentScratch)
+	})
 }
 
 // pushesFeatureBranches is branch mode: every ref a push updates must be a branch other than main or master.

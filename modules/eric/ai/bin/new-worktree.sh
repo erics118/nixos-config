@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # make a git worktree for one task and print its path (see the .eric/ rules in AGENTS-global.md)
 # usage: new-worktree.sh BRANCH [BASE]
-# makes BRANCH from BASE (default HEAD) in the main repo's .eric/worktrees, named for the branch's last part without eric-agent-scratch-
+# makes BRANCH from BASE (default HEAD) in the main repo's .eric/worktrees, named for the branch's last part without agent-
 # -E so the ERR trap below also fires inside init_submodules
 set -Eeuo pipefail
 
@@ -16,7 +16,7 @@ if [[ ${common##*/} != .git ]]; then
 fi
 root=${common%/.git}
 name=${branch##*/}
-dir=$root/.eric/worktrees/${name#eric-agent-scratch-}
+dir=$root/.eric/worktrees/${name#agent-}
 
 # git worktree add -b makes the branch before it fails on a taken path
 # that leftover branch would block a retry

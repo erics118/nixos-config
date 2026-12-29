@@ -9,14 +9,16 @@ description: Use before opening another Claude chat in a Rex tab, and when check
 
 In autonomous mode, use subagents. Open a chat only for work the user wants to manage by hand.
 
+When the user says to merge into a chat, he just means handoff into that chat.
+
 ## Open
 
-Use one name for the tab and the session, `eric-agent-scratch-<topic>`. The guard lets you close a
+Use one name for the tab and the session, `agent-<topic>`. The guard lets you close a
 tab only by that prefix.
 
 ```bash
-rex window new eric-agent-scratch-NAME --cwd DIR --focus=false --json -- \
-  direnv exec DIR claude -n eric-agent-scratch-NAME \
+rex window new agent-NAME --cwd DIR --focus=false --json -- \
+  direnv exec DIR claude -n agent-NAME \
   --model claude-opus-5-5 --effort high --permission-mode auto "PROMPT"
 ```
 
@@ -57,7 +59,7 @@ Close a chat you opened once its work is done. For any other tab, tell the user 
    background command it started runs, and closing the tab kills that command.
 2. Run `git status --short` in each folder it worked in. Have the chat commit or explain what is
    left.
-3. Run `rex window close eric-agent-scratch-NAME`. This ends the chat and its tab together.
+3. Run `rex window close agent-NAME`. This ends the chat and its tab together.
 4. Run `rex window ls`. The tab must be gone.
 
 `claude --resume <session id>` reopens a closed chat. The id is the transcript's file name.

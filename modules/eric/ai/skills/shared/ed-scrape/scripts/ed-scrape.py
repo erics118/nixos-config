@@ -76,6 +76,9 @@ def save(path, data):
 
 
 def when(ts):
+    # a deleted comment has the year 1, which overflows when moved to eastern time
+    if ts.startswith("0001-"):
+        return "no date"
     return datetime.fromisoformat(ts).astimezone(ZoneInfo("America/New_York")).strftime("%Y-%m-%d %H:%M ET")
 
 

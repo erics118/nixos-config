@@ -17,7 +17,7 @@ own pane.
 | Read a pane                           | `rex capture -s SESSION -b PANE --trim`                                       |
 | Type into a pane                      | `rex send -s SESSION -b PANE 'text' && rex send-key -s SESSION -b PANE enter` |
 | Run a command and get its exit status | `rex run --label NAME --keep-open --focus=false --wait -- COMMAND`            |
-| Close a pane you made                 | `rex block close -s SESSION eric-agent-scratch-NAME`, with no `-b`            |
+| Close a pane you made                 | `rex block close -s SESSION agent-NAME`, with no `-b`                         |
 | Use narwhal or turtle                 | `rex -S HOST ...` before any command. `rex hosts` lists them                  |
 
 - Commands act on your own session. A pane in another one needs `-s` too, even by its full ID, or it
@@ -33,7 +33,7 @@ own pane.
 - For a pipe or `&&`, pass `-- sh -c '...'`
 - Capture a pane before typing into it, since the text goes to whatever runs there. Never type into
   your own
-- Make test sessions and panes as `eric-agent-scratch-<name>`, and close them by that name when
+- Make test sessions and panes as `agent-<name>`, and close them by that name when
   done. The guard blocks closing anything else
 - To test a server restart, run your own server in the background with `REX_SERVER` set to its
   socket: `env REX_SERVER=unix://<scratch>/s.sock rex server run --listen unix://<scratch>/s.sock

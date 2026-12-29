@@ -45,7 +45,7 @@ func gitDryRun(r cli.Result) cli.Match {
 }
 
 // agents name their throwaway branches, sessions, and panes with this prefix
-const agentScratch = "eric-agent-scratch-"
+const agentScratch = "agent-"
 
 // gate reads eric-agent.<key> in each repo: on allows, ask asks for approval, and branch, when given, decides the
 // branch setting. any other setting, unset or off included, denies with off, and so does a folder with none to read yet
@@ -170,6 +170,12 @@ func onAgentScratchBranch(dir string) bool {
 		}
 	}
 	return strings.HasPrefix(branch, agentScratch)
+}
+
+// a linked worktree has its own git dir, apart from the repo's common one
+func linkedWorktree(dir string) bool {
+	gitDir, common, ok := strings.Cut(workspace.GitOut(dir, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"), "\n")
+	return ok && gitDir != common
 }
 
 func isCommit(c shell.Call) bool {
