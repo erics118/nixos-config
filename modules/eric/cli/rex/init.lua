@@ -38,6 +38,7 @@ rex.bind("shift+cmd+.", "client.notice.dismiss")
 
 rex.bind("shift+cmd+n", "session.new")
 rex.bind("cmd+k", "pane.go_to")
+rex.bind("cmd+s>a", "pane.view_activity")
 rex.bind("ctrl+alt+cmd+g", "session.next")
 rex.bind("ctrl+alt+cmd+n", "session.previous")
 rex.bind("cmd+s>r", "client.tab.rename")
@@ -218,9 +219,9 @@ local function window_blocks(block_id)
     return ids
 end
 
--- what is the noun in the alert, close the client action, and close_by_id(ctx) closes the pressed pane's own,
--- since the alert can move the app's focus away from it
-local function guarded_close(name, title, key, what, close, blocks, close_by_id)
+-- what is the noun in the alert, and close the client action, which undo close can take back.
+-- it closes what has focus, and the alert can move focus, so the pressed pane is focused again first
+local function guarded_close(name, title, key, what, close, blocks)
     -- action names allow no dashes
     local action = (name:gsub("-", "_"))
     rex.mode(name, { exclusive = true })
@@ -237,12 +238,12 @@ local function guarded_close(name, title, key, what, close, blocks, close_by_id)
             local running = table.concat(busy, ", ") .. (#busy == 1 and " is" or " are")
             local confirmed = confirm(
                 "Close " .. what .. "?",
-                running .. " still running. If you close the " .. what:lower() .. ", it will be killed."
+                running .. " still running. Undo Close can bring it back for a short time."
             )
             if confirmed == nil then
                 rex.client.queue("client.mode.enter", { name = name, once = true })
-            elseif confirmed then
-                close_by_id(ctx)
+            elseif confirmed and rex.session.focus_block({ block_id = ctx.block_id }) then
+                rex.client.queue(close)
             end
         end,
     })
@@ -251,23 +252,8 @@ end
 
 guarded_close("confirm-close", "Close Pane, Asking When Busy", "cmd+w", "Pane", "pane.close", function(block_id)
     return { block_id }
-end, function(ctx)
-    rex.call("block.close", { session_id = ctx.session_id, block_id = ctx.block_id })
 end)
-guarded_close(
-    "confirm-close-tab",
-    "Close Tab, Asking When Busy",
-    "alt+cmd+w",
-    "Tab",
-    "client.tab.close",
-    window_blocks,
-    function(ctx)
-        local window = find_block(rex.session.view({}), ctx.block_id)
-        if window then
-            rex.session.close_window({ window_id = window.window_id })
-        end
-    end
-)
+guarded_close("confirm-close-tab", "Close Tab, Asking When Busy", "alt+cmd+w", "Tab", "client.tab.close", window_blocks)
 
 -- a popup is a program in a floating layer over the tab of the pane that pressed its key.
 -- its key hides it by detaching its pane, which keeps running, and shows it again.
