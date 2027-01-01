@@ -66,7 +66,8 @@ jobs:
           REX_PACKAGE_TOKEN: ${{ secrets.REX_PACKAGE_TOKEN }}
 
       # push to erics118.cachix.org, pull from the other cachix caches
-      # the cache is public, so skip the sops file and every path whose closure holds it
+      # the cache is public, so skip the sops file, home-manager's generated files (the private ssh config is one),
+      # systemd units, and every path whose closure holds one of the first two
       # (from `nix-store -q --referrers-closure` on it). cachix pushes each path's closure
       - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
@@ -74,7 +75,7 @@ jobs:
           authToken: ${{ env.PUSH == 'true' && secrets.CACHIX_AUTH_TOKEN || '' }}
           extraPullNames: nix-community,numtide,devenv,catppuccin
           skipPush: ${{ env.PUSH != 'true' }}
-          pushFilter: '-(secrets\.yaml|manifest(-for-users)?\.json|(dry-)?activate|launchd|org\.nixos\.sops-install-secrets\.plist)$|-(nixos|darwin)-system-'
+          pushFilter: '-(secrets\.yaml|manifest(-for-users)?\.json|(dry-)?activate|launchd|org\.nixos\.sops-install-secrets\.plist|hm_.+|hm-putter\.json|home-manager-(files|generation)|activation-eric|unit-.+|(system|user)-units|etc)$|-(nixos|darwin)-system-'
 
       # only the arm runner runs the full flake check. it is the fastest of the three
       # the full check also evaluates every nixosConfiguration and this system's other flake outputs
