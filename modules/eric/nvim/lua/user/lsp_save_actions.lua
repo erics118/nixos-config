@@ -8,6 +8,7 @@ local kinds_by_client = {
         "source.organizeImports.ts",
         "source.fixAll.ts",
     },
+    tsc = { "source.organizeImports", "source.fixAll" },
     -- conform already runs ruff_format and ruff_organize_imports
     ruff = { "source.fixAll.ruff" },
 }

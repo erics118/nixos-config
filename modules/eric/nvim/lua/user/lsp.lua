@@ -138,6 +138,24 @@ local servers = {
         },
     },
     ts_ls = { root_dir = when_installed("ts_ls", "typescript-language-server") },
+    -- typescript 7 has its own server and no tsserver.js, which ts_ls needs. older projects stay on ts_ls
+    tsc = {
+        cmd = function(dispatchers, config)
+            local bin = vim.fs.joinpath(config.root_dir, "node_modules/.bin/tsc")
+            return vim.lsp.rpc.start({ bin, "--lsp", "--stdio" }, dispatchers)
+        end,
+        root_dir = function(bufnr, on_dir)
+            local root = vim.fs.root(bufnr, "node_modules")
+            local lib = root and vim.fs.joinpath(root, "node_modules/typescript/lib")
+            if
+                lib
+                and vim.fn.filereadable(lib .. "/tsc.js") == 1
+                and vim.fn.filereadable(lib .. "/tsserver.js") == 0
+            then
+                on_dir(root)
+            end
+        end,
+    },
     -- spell-check across all buffers
     typos_lsp = {},
     yamlls = {
