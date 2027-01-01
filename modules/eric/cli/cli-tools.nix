@@ -124,7 +124,15 @@
 
       programs.jq.enable = true;
 
-      programs.ripgrep.enable = true;
+      programs.ripgrep = {
+        enable = true;
+        # -uu turns off ignore files but not these globs, so a search of everything prints no keys
+        arguments = [
+          "--glob=!**/.env"
+          "--glob=!**/.env.local"
+          "--glob=!**/.dev.vars"
+        ];
+      };
 
       programs.fd.enable = true;
 

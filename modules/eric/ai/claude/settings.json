@@ -7,7 +7,7 @@
     "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR": "1",
     "CLAUDE_CODE_FORCE_TERMINAL_IMAGES": "1",
     "CLAUDE_CODE_PLUGIN_DIRS": "~/nixos-config/modules/eric/ai/claude/mods/tex-math",
-    "ENABLE_TOOL_SEARCH": "auto",
+    "ENABLE_TOOL_SEARCH": "true",
     "GIT_CONFIG_COUNT": "2",
     "GIT_CONFIG_KEY_0": "gpg.ssh.program",
     "GIT_CONFIG_VALUE_0": "ssh-keygen",
@@ -120,7 +120,13 @@
     "deny": [
       "EnterPlanMode",
       "ExitPlanMode",
-      "SendUserFile"
+      "SendUserFile",
+      "Read(//**/.env)",
+      "Read(//**/.env.local)",
+      "Read(//**/.dev.vars)",
+      "Read(~/dev/mdnotes/.envrc)",
+      "Read(~/dev/mdnotes/credentials/**)",
+      "Read(~/dev/cornell/club/cev/tailscale-ros-telemetry/.envrc)"
     ],
     "ask": [
       "mcp__claude_ai_Todoist__delete-object"
